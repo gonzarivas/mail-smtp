@@ -299,8 +299,207 @@ async function syncDnsToCpanel({ cpanelUrl, cpanelUser, cpanelToken, domain, rec
   };
 }
 
+async function listCpanelDomains({ cpanelUrl, cpanelUser, cpanelToken }) {
+  const result = await callCpanelUapi({
+    cpanelUrl,
+    cpanelUser,
+    cpanelToken,
+    moduleName: 'DomainInfo',
+    funcName: 'list_domains',
+    params: { hide_temporary_domains: 1 },
+    method: 'GET',
+  });
+
+  const data = result.data || {};
+  const set = new Set();
+  if (data.main_domain) set.add(String(data.main_domain).toLowerCase());
+  for (const key of ['addon_domains', 'parked_domains', 'sub_domains']) {
+    if (Array.isArray(data[key])) {
+      data[key].forEach((d) => {
+        if (d) set.add(String(d).toLowerCase());
+      });
+    }
+  }
+  return [...set];
+}
+
+async function listCpanelEmails({ cpanelUrl, cpanelUser, cpanelToken }) {
+  const result = await callCpanelUapi({
+    cpanelUrl,
+    cpanelUser,
+    cpanelToken,
+    moduleName: 'Email',
+    funcName: 'list_pops_with_disk',
+    params: { get_restrictions: 1 },
+    method: 'GET',
+  });
+
+  const rows = Array.isArray(result.data) ? result.data : [];
+  return rows
+    .filter((r) => r && (r.email || (r.user && r.domain)) && r.user !== 'Main Account')
+    .map((r) => {
+      const email = String(r.email || `${r.user}@${r.domain}`).toLowerCase();
+      const [localPart, domPart] = email.split('@');
+      const quotaRaw = r.diskquota ?? r._diskquota ?? 0;
+      const unlimited =
+        String(quotaRaw).toLowerCase() === 'unlimited' || Number(quotaRaw) === 0;
+      const diskUsedMb =
+        r.diskused !== undefined
+          ? Number(r.diskused)
+          : r._diskused !== undefined
+            ? Math.round((Number(r._diskused) / (1024 * 1024)) * 10) / 10
+            : 0;
+      const diskQuotaMb = unlimited
+        ? null
+        : Number(r.diskquota) || Math.round(Number(r._diskquota || 0) / (1024 * 1024));
+
+      return {
+        email,
+        user: r.user || localPart,
+        domain: (r.domain || domPart || '').toLowerCase(),
+        diskUsedMb: Number.isFinite(diskUsedMb) ? diskUsedMb : 0,
+        diskQuotaMb: Number.isFinite(diskQuotaMb) ? diskQuotaMb : null,
+        unlimited,
+        suspendedOutgoing: Boolean(Number(r.suspended_outgoing)),
+        suspendedLogin: Boolean(Number(r.suspended_login)),
+      };
+    })
+    .sort((a, b) => a.email.localeCompare(b.email));
+}
+
+async function createCpanelEmail({ cpanelUrl, cpanelUser, cpanelToken, email, domain, password, quota = 500 }) {
+  const local = String(email || '').trim().split('@')[0];
+  const dom = extractDomain(domain || email);
+  if (!local || !dom) throw new Error('Usuario y dominio son requeridos');
+  if (!password || String(password).length < 6) throw new Error('La contraseña debe tener al menos 6 caracteres');
+
+  await callCpanelUapi({
+    cpanelUrl,
+    cpanelUser,
+    cpanelToken,
+    moduleName: 'Email',
+    funcName: 'add_pop',
+    params: {
+      email: local,
+      domain: dom,
+      password,
+      quota: Number(quota) >= 0 ? Number(quota) : 500,
+    },
+    method: 'POST',
+  });
+
+  return {
+    ok: true,
+    email: `${local}@${dom}`.toLowerCase(),
+    user: local,
+    domain: dom,
+  };
+}
+
+async function changeCpanelEmailPassword({ cpanelUrl, cpanelUser, cpanelToken, email, domain, password }) {
+  const full = String(email || '').trim();
+  const local = full.includes('@') ? full.split('@')[0] : full;
+  const dom = extractDomain(domain || full);
+  if (!local || !dom) throw new Error('Correo y dominio requeridos');
+  if (!password || String(password).length < 6) throw new Error('La nueva contraseña debe tener al menos 6 caracteres');
+
+  await callCpanelUapi({
+    cpanelUrl,
+    cpanelUser,
+    cpanelToken,
+    moduleName: 'Email',
+    funcName: 'passwd_pop',
+    params: {
+      email: local,
+      domain: dom,
+      password,
+    },
+    method: 'POST',
+  });
+
+  return { ok: true, email: `${local}@${dom}`.toLowerCase() };
+}
+
+async function deleteCpanelEmail({ cpanelUrl, cpanelUser, cpanelToken, email, domain }) {
+  const full = String(email || '').trim();
+  const local = full.includes('@') ? full.split('@')[0] : full;
+  const dom = extractDomain(domain || full);
+  if (!local || !dom) throw new Error('Correo y dominio requeridos');
+
+  await callCpanelUapi({
+    cpanelUrl,
+    cpanelUser,
+    cpanelToken,
+    moduleName: 'Email',
+    funcName: 'delete_pop',
+    params: {
+      email: `${local}@${dom}`.toLowerCase(),
+      domain: dom,
+    },
+    method: 'POST',
+  });
+
+  return { ok: true, email: `${local}@${dom}`.toLowerCase() };
+}
+
+async function getCpanelClientSettings({ cpanelUrl, cpanelUser, cpanelToken, email }) {
+  const full = String(email || '').trim().toLowerCase();
+  const dom = extractDomain(full);
+  const fallback = {
+    smtpHost: `mail.${dom}`,
+    smtpPort: 465,
+    smtpSecure: true,
+  };
+
+  try {
+    const result = await callCpanelUapi({
+      cpanelUrl,
+      cpanelUser,
+      cpanelToken,
+      moduleName: 'Email',
+      funcName: 'get_client_settings',
+      params: { email: full },
+      method: 'GET',
+    });
+    const d = result.data || {};
+    const host = d.mailserver || d.ssl_host || d.smtp_host || d.hostname || fallback.smtpHost;
+    const port = Number(d.smtp_port || d.smtps_port || 465);
+    return {
+      smtpHost: String(host).trim() || fallback.smtpHost,
+      smtpPort: Number.isFinite(port) && port > 0 ? port : 465,
+      smtpSecure: port === 465,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+async function enableCpanelDkim({ cpanelUrl, cpanelUser, cpanelToken, domain }) {
+  const dom = extractDomain(domain);
+  if (!dom) throw new Error('Dominio requerido');
+
+  await callCpanelUapi({
+    cpanelUrl,
+    cpanelUser,
+    cpanelToken,
+    moduleName: 'EmailAuth',
+    funcName: 'enable_dkim',
+    params: { domain: dom },
+    method: 'POST',
+  });
+
+  return { ok: true, domain: dom, message: `DKIM activado en cPanel para ${dom}.` };
+}
+
 module.exports = {
   normalizeCpanelUrl,
   testCpanelConnection,
   syncDnsToCpanel,
+  listCpanelDomains,
+  listCpanelEmails,
+  createCpanelEmail,
+  changeCpanelEmailPassword,
+  deleteCpanelEmail,
+  getCpanelClientSettings,
+  enableCpanelDkim,
 };

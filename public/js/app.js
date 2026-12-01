@@ -46,6 +46,15 @@ const state = {
     token: '',
     result: null,
   },
+  cpanelMail: {
+    loading: false,
+    loaded: false,
+    domains: [],
+    emails: [],
+    query: '',
+    rowAction: null, // { type: 'use-smtp' | 'password' | 'delete', email }
+    dkimResult: null,
+  },
 };
 
 const app = document.getElementById('app');
@@ -690,8 +699,16 @@ function deriveCpanelFromEmail(email) {
   };
 }
 
-function renderCpanelDnsCard(domain) {
+function generateStrongPassword(len = 16) {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*';
+  const buf = new Uint32Array(len);
+  crypto.getRandomValues(buf);
+  return Array.from(buf, (n) => chars[n % chars.length]).join('');
+}
+
+function renderCpanelDnsCard(domain, { allowSaved = false } = {}) {
   const cp = state.cpanel;
+  const saved = allowSaved && state.overview?.cpanel?.connected ? state.overview.cpanel : null;
   const defaultUrl = domain ? `https://${domain}:2083` : 'https://tudominio.com:2083';
   const res = cp.result;
   return `
@@ -701,35 +718,46 @@ function renderCpanelDnsCard(domain) {
           <h3>Conectar cPanel · Aplicar DNS en 1 clic</h3>
           <p>Si el DNS de <code>${esc(domain || 'tu dominio')}</code> está en cPanel, Dispatch configura <strong>A, SPF, DKIM y DMARC</strong> automáticamente sin copiar nada.</p>
         </div>
-        <span class="badge badge-info">cPanel UAPI</span>
+        <span class="badge ${saved ? 'badge-ok' : 'badge-info'}">${saved ? 'Token guardado' : 'cPanel UAPI'}</span>
       </div>
 
-      <div class="form-grid-3">
-        <div class="field">
-          <label for="cpanel-url">URL de cPanel</label>
-          <input id="cpanel-url" type="text" value="${esc(cp.url)}" placeholder="${esc(defaultUrl)}" />
+      ${saved ? `
+        <p class="field-hint">
+          Usando tu conexión cPanel guardada: <code>${esc(saved.url)}</code> (usuario <code>${esc(saved.user)}</code>).
+        </p>
+        <div class="actions mt-2">
+          <button type="button" class="btn btn-secondary btn-sm" data-action="cpanel-test">${ICONS.plug} Probar zona</button>
+          <button type="button" class="btn btn-primary btn-sm" data-action="cpanel-sync">${ICONS.check} Aplicar DNS en cPanel automáticamente</button>
+          <button type="button" class="btn btn-soft btn-sm" data-tab="cpanel">${ICONS.mail} Gestionar cPanel Mail</button>
         </div>
-        <div class="field">
-          <label for="cpanel-user">Usuario de cPanel</label>
-          <input id="cpanel-user" type="text" value="${esc(cp.user)}" autocomplete="off" placeholder="tu_usuario_cpanel" />
-        </div>
-        <div class="field">
-          <label for="cpanel-token">API Token de cPanel</label>
-          <div class="input-wrap">
-            <input id="cpanel-token" type="password" value="${esc(cp.token)}" autocomplete="new-password" placeholder="Token creado en cPanel" />
-            <button type="button" class="input-eye" data-toggle-pw="cpanel-token" aria-label="Mostrar token">${ICONS.eye}</button>
+      ` : `
+        <div class="form-grid-3">
+          <div class="field">
+            <label for="cpanel-url">URL de cPanel</label>
+            <input id="cpanel-url" type="text" value="${esc(cp.url)}" placeholder="${esc(defaultUrl)}" />
+          </div>
+          <div class="field">
+            <label for="cpanel-user">Usuario de cPanel</label>
+            <input id="cpanel-user" type="text" value="${esc(cp.user)}" autocomplete="off" placeholder="tu_usuario_cpanel" />
+          </div>
+          <div class="field">
+            <label for="cpanel-token">API Token de cPanel</label>
+            <div class="input-wrap">
+              <input id="cpanel-token" type="password" value="${esc(cp.token)}" autocomplete="new-password" placeholder="Token creado en cPanel" />
+              <button type="button" class="input-eye" data-toggle-pw="cpanel-token" aria-label="Mostrar token">${ICONS.eye}</button>
+            </div>
           </div>
         </div>
-      </div>
 
-      <p class="field-hint mt-1">
-        Cómo obtener el token en 10 s: entra a <strong>cPanel → Seguridad → Manage API Tokens → Create</strong>. El token solo se usa en esta solicitud y no se almacena en el servidor.
-      </p>
+        <p class="field-hint mt-1">
+          Cómo obtener el token en 10 s: entra a <strong>cPanel → Seguridad → Manage API Tokens → Create</strong>.
+        </p>
 
-      <div class="actions mt-2">
-        <button type="button" class="btn btn-secondary btn-sm" data-action="cpanel-test">${ICONS.plug} Probar conexión cPanel</button>
-        <button type="button" class="btn btn-primary btn-sm" data-action="cpanel-sync">${ICONS.check} Aplicar DNS en cPanel automáticamente</button>
-      </div>
+        <div class="actions mt-2">
+          <button type="button" class="btn btn-secondary btn-sm" data-action="cpanel-test">${ICONS.plug} Probar conexión cPanel</button>
+          <button type="button" class="btn btn-primary btn-sm" data-action="cpanel-sync">${ICONS.check} Aplicar DNS en cPanel automáticamente</button>
+        </div>
+      `}
 
       ${res ? `
         <div class="callout ${res.ok ? 'ok' : 'danger'} mt-2">
@@ -1945,8 +1973,9 @@ async function finishSetup(btn) {
 const PORTAL_NAV = [
   { id: 'api', label: 'Integración API', icon: 'code', title: 'Integración API', subtitle: 'Endpoint, ejemplos listos para copiar y esquema del payload.' },
   { id: 'test', label: 'Correo de prueba', icon: 'send', title: 'Correo de prueba', subtitle: 'Valida que tu servidor SMTP entrega mensajes correctamente.' },
+  { id: 'cpanel', label: 'cPanel Mail', icon: 'mail', title: 'cPanel Mail', subtitle: 'Crea buzones, cambia contraseñas, activa DKIM y conecta correos de cPanel sin salir de aquí.' },
   { id: 'keys', label: 'API Keys', icon: 'key', title: 'Claves de API', subtitle: 'Administra credenciales de acceso para tus aplicaciones.' },
-  { id: 'dns', label: 'Dominio y DNS', icon: 'globe', title: 'Dominio y DNS', subtitle: 'Verifica SPF, DMARC, MX y copia los registros sugeridos.' },
+  { id: 'dns', label: 'Dominio y DNS', icon: 'globe', title: 'Dominio y DNS', subtitle: 'Diagnóstico anti-spam en vivo y registros DNS listos para copiar.' },
   { id: 'logs', label: 'Historial', icon: 'list', title: 'Historial de envíos', subtitle: 'Registro de correos procesados recientemente por la API.' },
   { id: 'settings', label: 'Configuración', icon: 'sliders', title: 'Configuración SMTP', subtitle: 'Actualiza los parámetros del servidor de correo y remitente.' },
 ];
@@ -2238,7 +2267,269 @@ function renderPortalSection(o, s) {
 
           ${renderDnsRecordsTable(suggest)}
 
-          ${renderCpanelDnsCard(s.domain)}
+          ${renderCpanelDnsCard(s.domain, { allowSaved: true })}
+        </div>
+      </div>
+    `;
+  }
+
+  /* --- TAB: CPANEL MAIL --- */
+  if (state.dashTab === 'cpanel') {
+    const cpStatus = o.cpanel || { connected: false };
+    const cm = state.cpanelMail;
+
+    if (!cpStatus.connected) {
+      const defaultUrl = s.domain ? `https://${s.domain}:2083` : 'https://tudominio.com:2083';
+      return `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Conectar tu cuenta de cPanel (solo funciones de correo)</h2>
+              <p>Agrega tu API Token una sola vez para crear cuentas de correo, cambiar claves, activar DKIM y elegir el buzón SMTP desde este panel.</p>
+            </div>
+            <span class="badge badge-info">cPanel UAPI</span>
+          </div>
+          <div class="card-body">
+            <form id="cpanel-connect-form" style="max-width:680px">
+              <div class="field">
+                <label for="cp-conn-url">URL de cPanel</label>
+                <input id="cp-conn-url" name="cpanelUrl" type="text" required value="${esc(state.cpanel.url)}" placeholder="${esc(defaultUrl)}" />
+                <span class="field-hint">Normalmente es <code>https://tudominio.com:2083</code> o la URL de acceso de tu hosting.</span>
+              </div>
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="cp-conn-user">Usuario de cPanel</label>
+                  <input id="cp-conn-user" name="cpanelUser" type="text" required autocomplete="off" value="${esc(state.cpanel.user)}" placeholder="usuario_cpanel" />
+                </div>
+                <div class="field">
+                  <label for="cp-conn-token">API Token de cPanel</label>
+                  <div class="input-wrap">
+                    <input id="cp-conn-token" name="cpanelToken" type="password" required autocomplete="new-password" placeholder="Pega tu API Token" />
+                    <button type="button" class="input-eye" data-toggle-pw="cp-conn-token" aria-label="Mostrar token">${ICONS.eye}</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="callout info mb-2">
+                <div class="callout-ico">${ICONS.key}</div>
+                <div class="callout-body">
+                  <h3>Cómo crear el token en cPanel (10 segundos)</h3>
+                  <p>Entra a tu cPanel → <strong>Seguridad → Manage API Tokens → Create</strong>, ponle un nombre como <code>Dispatch</code> y pega el token aquí. El token se guarda de forma segura en el servidor y solo se usa para funciones de correo y DNS.</p>
+                </div>
+              </div>
+
+              <button id="cp-conn-submit" type="submit" class="btn btn-primary">${ICONS.plug} Conectar y cargar correos de cPanel</button>
+            </form>
+          </div>
+        </div>
+      `;
+    }
+
+    const domains = cm.domains.length ? cm.domains : (s.domain ? [s.domain] : []);
+    const q = cm.query.trim().toLowerCase();
+    const filteredEmails = (cm.emails || []).filter((e) => !q || e.email.includes(q) || e.domain.includes(q));
+
+    return `
+      <div class="cpanel-conn-bar">
+        <div class="cpanel-conn-info">
+          <div class="diag-ico ok">${ICONS.checkCircle}</div>
+          <div>
+            <strong>cPanel conectado · Solo módulo de correo</strong>
+            <span>${esc(cpStatus.url)} · usuario: ${esc(cpStatus.user)}</span>
+          </div>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn btn-secondary btn-sm" data-action="cp-refresh">${ICONS.refresh} Actualizar</button>
+          <button type="button" class="btn btn-danger btn-sm" data-action="cp-disconnect">Desconectar</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Crear nueva cuenta de correo en cPanel</h2>
+            <p>Crea un buzón real en tu hosting y, si quieres, actívalo al instante como emisor SMTP de Dispatch.</p>
+          </div>
+        </div>
+        <div class="card-body">
+          <form id="cp-create-email-form" style="max-width:760px">
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="cp-new-user">Nueva dirección</label>
+                <div class="email-compose-addon">
+                  <input id="cp-new-user" name="email" type="text" required placeholder="noreply" autocomplete="off" />
+                  <span class="at-sep">@</span>
+                  <select id="cp-new-domain" name="domain" required>
+                    ${domains.map((d) => `<option value="${esc(d)}" ${d === s.domain ? 'selected' : ''}>${esc(d)}</option>`).join('')}
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label for="cp-new-quota">Cuota de espacio</label>
+                <select id="cp-new-quota" name="quota">
+                  <option value="250">250 MB</option>
+                  <option value="500" selected>500 MB</option>
+                  <option value="1024">1 GB (1024 MB)</option>
+                  <option value="0">Ilimitada</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="cp-new-pass">Contraseña del buzón</label>
+                <div class="pw-gen-row">
+                  <div class="input-wrap">
+                    <input id="cp-new-pass" name="password" type="password" required minlength="6" autocomplete="new-password" placeholder="Mínimo 6 caracteres" />
+                    <button type="button" class="input-eye" data-toggle-pw="cp-new-pass" aria-label="Mostrar contraseña">${ICONS.eye}</button>
+                  </div>
+                  <button type="button" class="btn btn-secondary btn-sm" data-action="cp-gen-pw">Generar</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="cp-new-fromname">Nombre visible (si lo activas en Dispatch)</label>
+                <input id="cp-new-fromname" name="fromName" type="text" value="${esc(s.fromName || '')}" placeholder="Mi Empresa" />
+              </div>
+            </div>
+
+            <div class="toggle-list mb-2">
+              <label class="toggle-row" for="cp-use-smtp">
+                <span class="toggle-info">
+                  <strong>Activar inmediatamente como correo emisor (SMTP) de Dispatch</strong>
+                  <span>Obtiene automáticamente el host y puerto SSL de cPanel y guarda la configuración en Dispatch.</span>
+                </span>
+                <span class="switch">
+                  <input type="checkbox" id="cp-use-smtp" name="useAsSmtp" checked />
+                  <span class="switch-track"></span>
+                </span>
+              </label>
+            </div>
+
+            <button id="cp-create-submit" type="submit" class="btn btn-primary">${ICONS.plus} Crear cuenta de correo</button>
+          </form>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Buzones en cPanel (${cm.emails.length})</h2>
+            <p>Cambia contraseñas, elimina cuentas o elige cualquier buzón existente para enviar desde Dispatch.</p>
+          </div>
+          <div class="search-wrap">
+            ${ICONS.search}
+            <input id="cp-email-search" class="search-input" type="search" value="${esc(cm.query)}" placeholder="Buscar buzón o dominio…" />
+          </div>
+        </div>
+
+        ${cm.loading ? `
+          <div class="empty-state">
+            <div class="boot-spinner"></div>
+            <p>Cargando buzones desde cPanel…</p>
+          </div>
+        ` : filteredEmails.length ? `
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Correo</th>
+                  <th>Espacio</th>
+                  <th>Estado</th>
+                  <th style="text-align:right">Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${filteredEmails.map((m) => {
+                  const isActiveSender = s.fromEmail && s.fromEmail.toLowerCase() === m.email;
+                  const quotaText = m.unlimited ? `${m.diskUsedMb} MB / Ilimitada` : `${m.diskUsedMb} MB / ${m.diskQuotaMb} MB`;
+                  const isRowOpen = cm.rowAction && cm.rowAction.email === m.email;
+                  return `
+                    <tr>
+                      <td>
+                        <div class="copy-cell">
+                          <strong class="mono-cell">${esc(m.email)}</strong>
+                          ${isActiveSender ? '<span class="badge badge-ok">Activo en Dispatch</span>' : ''}
+                        </div>
+                      </td>
+                      <td>${esc(quotaText)}</td>
+                      <td>
+                        ${m.suspendedOutgoing || m.suspendedLogin
+                          ? '<span class="badge badge-bad">Suspendida</span>'
+                          : '<span class="badge badge-ok"><span class="badge-dot"></span>Activa</span>'}
+                      </td>
+                      <td style="text-align:right">
+                        <div class="confirm-inline">
+                          ${!isActiveSender ? `<button type="button" class="btn btn-soft btn-sm" data-cp-row="use-smtp" data-email="${esc(m.email)}">Usar en Dispatch</button>` : ''}
+                          <button type="button" class="btn btn-secondary btn-sm" data-cp-row="password" data-email="${esc(m.email)}">Cambiar clave</button>
+                          <button type="button" class="btn btn-danger btn-sm" data-cp-row="delete" data-email="${esc(m.email)}">Eliminar</button>
+                        </div>
+                      </td>
+                    </tr>
+                    ${isRowOpen ? `
+                      <tr class="row-action-panel">
+                        <td colspan="4">
+                          ${cm.rowAction.type === 'use-smtp' ? `
+                            <form class="inline-row-form" data-cp-form="use-smtp" data-email="${esc(m.email)}">
+                              <strong style="font-size:.8rem">Conectar <code>${esc(m.email)}</code> como SMTP:</strong>
+                              <input name="password" type="password" required placeholder="Contraseña del buzón en cPanel" autocomplete="new-password" />
+                              <button type="submit" class="btn btn-primary btn-sm">${ICONS.check} Activar SMTP</button>
+                              <button type="button" class="btn btn-secondary btn-sm" data-cp-cancel>Cancelar</button>
+                            </form>
+                          ` : cm.rowAction.type === 'password' ? `
+                            <form class="inline-row-form" data-cp-form="password" data-email="${esc(m.email)}">
+                              <strong style="font-size:.8rem">Nueva contraseña para <code>${esc(m.email)}</code>:</strong>
+                              <input name="password" type="password" required minlength="6" placeholder="Nueva contraseña (mín. 6)" autocomplete="new-password" />
+                              <button type="submit" class="btn btn-primary btn-sm">${ICONS.check} Guardar clave</button>
+                              <button type="button" class="btn btn-secondary btn-sm" data-cp-cancel>Cancelar</button>
+                            </form>
+                          ` : `
+                            <div class="inline-row-form">
+                              <strong style="font-size:.82rem;color:var(--danger)">¿Eliminar permanentemente <code>${esc(m.email)}</code> de cPanel?</strong>
+                              <button type="button" class="btn btn-danger-solid btn-sm" data-cp-confirm-delete="${esc(m.email)}">Sí, eliminar</button>
+                              <button type="button" class="btn btn-secondary btn-sm" data-cp-cancel>Cancelar</button>
+                            </div>
+                          `}
+                        </td>
+                      </tr>
+                    ` : ''}
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : `
+          <div class="empty-state">
+            <div class="empty-state-ico">${ICONS.mail}</div>
+            <h3>${cm.emails.length ? 'Sin resultados para la búsqueda' : 'No se encontraron buzones en cPanel'}</h3>
+            <p>${cm.emails.length ? 'Prueba otro término de búsqueda.' : 'Crea tu primera cuenta de correo arriba para empezar a enviar.'}</p>
+          </div>
+        `}
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Entregabilidad en cPanel (DKIM y DNS)</h2>
+            <p>Activa DKIM directamente en cPanel o sincroniza los registros DNS de tu dominio en 1 clic.</p>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="inline-row-form">
+            <select id="cp-dkim-domain" style="min-height:36px;padding:.38rem .75rem;border:1px solid var(--line);border-radius:8px;background:var(--surface);font-family:var(--mono);font-size:.82rem">
+              ${domains.map((d) => `<option value="${esc(d)}" ${d === s.domain ? 'selected' : ''}>${esc(d)}</option>`).join('')}
+            </select>
+            <button type="button" class="btn btn-soft btn-sm" data-action="cp-enable-dkim">${ICONS.shield} Activar DKIM en cPanel</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-tab="dns">${ICONS.globe} Ir a diagnóstico anti-spam</button>
+          </div>
+          ${cm.dkimResult ? `
+            <div class="callout ${cm.dkimResult.ok ? 'ok' : 'danger'} mt-2">
+              <div class="callout-ico">${cm.dkimResult.ok ? ICONS.checkCircle : ICONS.alert}</div>
+              <div class="callout-body">
+                <h3>${cm.dkimResult.ok ? 'DKIM activado' : 'Error al activar DKIM'}</h3>
+                <p>${esc(cm.dkimResult.message)}</p>
+              </div>
+            </div>
+          ` : ''}
         </div>
       </div>
     `;
@@ -2512,6 +2803,8 @@ function renderDashboard() {
     let badge = '';
     if (item.id === 'keys') {
       badge = `<span class="nav-item-badge">${activeKeysCount}</span>`;
+    } else if (item.id === 'cpanel' && o.cpanel?.connected) {
+      badge = `<span class="nav-item-badge ok">ON</span>`;
     } else if (item.id === 'dns' && dnsScore) {
       badge = dnsScore.pendingTotal > 0
         ? `<span class="nav-item-badge warn">${dnsScore.pendingTotal}</span>`
@@ -2642,8 +2935,14 @@ function bindDashboard() {
       const nextTab = btn.dataset.tab;
       state.dashTab = nextTab;
       state.confirmRevokeId = null;
+      state.cpanelMail.rowAction = null;
       if (nextTab === 'dns' && !state.dnsBundle) await loadDns();
       if (nextTab === 'logs') await loadLogs();
+      if (nextTab === 'cpanel' && state.overview?.cpanel?.connected && !state.cpanelMail.loaded) {
+        renderDashboard();
+        await loadCpanelMail();
+        return;
+      }
       renderDashboard();
     });
   });
@@ -2757,23 +3056,27 @@ function bindDashboard() {
     if (text) copyToClipboard(text, e.currentTarget, 'Registros DNS copiados');
   });
 
-  // cPanel UAPI test & 1-click DNS sync in Portal DNS tab
+  // cPanel UAPI test & 1-click DNS sync in Portal DNS tab (uses saved token if connected)
   app.querySelectorAll('[data-action="cpanel-test"], [data-action="cpanel-sync"]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const action = btn.dataset.action;
+      const hasSaved = Boolean(state.overview?.cpanel?.connected);
       const cpanelUrl = document.getElementById('cpanel-url')?.value?.trim() || '';
       const cpanelUser = document.getElementById('cpanel-user')?.value?.trim() || '';
       const cpanelToken = document.getElementById('cpanel-token')?.value?.trim() || '';
-      state.cpanel = { ...state.cpanel, url: cpanelUrl, user: cpanelUser, token: cpanelToken };
-      if (!cpanelUrl || !cpanelUser || !cpanelToken) {
-        return toast('Completa URL de cPanel, usuario y API Token', 'error');
+      if (!hasSaved) {
+        state.cpanel = { ...state.cpanel, url: cpanelUrl, user: cpanelUser, token: cpanelToken };
+        if (!cpanelUrl || !cpanelUser || !cpanelToken) {
+          return toast('Completa URL de cPanel, usuario y API Token', 'error');
+        }
       }
       setBtnLoading(btn, true, action === 'cpanel-test' ? 'Probando…' : 'Aplicando DNS…');
       try {
         const endpoint = action === 'cpanel-test' ? '/api/admin/cpanel/test' : '/api/admin/cpanel/sync-dns';
+        const body = hasSaved ? {} : { cpanelUrl, cpanelUser, cpanelToken };
         const res = await api(endpoint, {
           method: 'POST',
-          body: JSON.stringify({ cpanelUrl, cpanelUser, cpanelToken }),
+          body: JSON.stringify(body),
         });
         state.cpanel.result = {
           ok: true,
@@ -2790,6 +3093,213 @@ function bindDashboard() {
         renderDashboard();
       }
     });
+  });
+
+  // cPanel Mail Hub handlers
+  document.getElementById('cpanel-connect-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const btn = document.getElementById('cp-conn-submit');
+    setBtnLoading(btn, true, 'Conectando…');
+    try {
+      const data = await api('/api/admin/cpanel/connect', {
+        method: 'POST',
+        body: JSON.stringify({
+          cpanelUrl: String(fd.get('cpanelUrl') || '').trim(),
+          cpanelUser: String(fd.get('cpanelUser') || '').trim(),
+          cpanelToken: String(fd.get('cpanelToken') || '').trim(),
+        }),
+      });
+      state.overview.cpanel = data.cpanel;
+      state.cpanelMail.domains = data.domains || [];
+      state.cpanelMail.emails = data.emails || [];
+      state.cpanelMail.loaded = true;
+      toast('cPanel conectado correctamente');
+      renderDashboard();
+    } catch (err) {
+      setBtnLoading(btn, false);
+      toast(err.message, 'error');
+    }
+  });
+
+  app.querySelector('[data-action="cp-refresh"]')?.addEventListener('click', async (e) => {
+    setBtnLoading(e.currentTarget, true, 'Cargando…');
+    await loadCpanelMail();
+    toast('Buzones actualizados');
+  });
+
+  app.querySelector('[data-action="cp-disconnect"]')?.addEventListener('click', async (e) => {
+    setBtnLoading(e.currentTarget, true, 'Desconectando…');
+    try {
+      const res = await api('/api/admin/cpanel/disconnect', { method: 'POST', body: '{}' });
+      state.overview.cpanel = res.cpanel;
+      state.cpanelMail = { loading: false, loaded: false, domains: [], emails: [], query: '', rowAction: null, dkimResult: null };
+      toast('Conexión cPanel eliminada');
+      renderDashboard();
+    } catch (err) {
+      toast(err.message, 'error');
+      renderDashboard();
+    }
+  });
+
+  app.querySelector('[data-action="cp-gen-pw"]')?.addEventListener('click', () => {
+    const input = document.getElementById('cp-new-pass');
+    if (!input) return;
+    const pw = generateStrongPassword(16);
+    input.value = pw;
+    input.type = 'text';
+    copyToClipboard(pw, null, 'Contraseña segura generada y copiada');
+  });
+
+  document.getElementById('cp-create-email-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const btn = document.getElementById('cp-create-submit');
+    setBtnLoading(btn, true, 'Creando buzón…');
+    try {
+      const res = await api('/api/admin/cpanel/mail/create', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: String(fd.get('email') || '').trim(),
+          domain: String(fd.get('domain') || '').trim(),
+          password: String(fd.get('password') || ''),
+          quota: Number(fd.get('quota') || 500),
+          useAsSmtp: Boolean(document.getElementById('cp-use-smtp')?.checked),
+          fromName: String(fd.get('fromName') || '').trim(),
+        }),
+      });
+      toast(res.smtpActivated
+        ? `Correo ${res.email} creado y activado como emisor SMTP`
+        : `Correo ${res.email} creado en cPanel`);
+      if (res.smtpActivated) {
+        state.dnsBundle = null;
+        await refreshOverview();
+        loadDns({ silent: true });
+      }
+      await loadCpanelMail();
+    } catch (err) {
+      setBtnLoading(btn, false);
+      toast(err.message, 'error');
+    }
+  });
+
+  const cpSearch = document.getElementById('cp-email-search');
+  cpSearch?.addEventListener('input', () => {
+    const pos = cpSearch.selectionStart;
+    state.cpanelMail.query = cpSearch.value;
+    renderDashboard();
+    const nextEl = document.getElementById('cp-email-search');
+    if (nextEl) {
+      nextEl.focus();
+      nextEl.setSelectionRange(pos, pos);
+    }
+  });
+
+  app.querySelectorAll('[data-cp-row]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const type = btn.dataset.cpRow;
+      const email = btn.dataset.email;
+      if (state.cpanelMail.rowAction?.email === email && state.cpanelMail.rowAction?.type === type) {
+        state.cpanelMail.rowAction = null;
+      } else {
+        state.cpanelMail.rowAction = { type, email };
+      }
+      renderDashboard();
+    });
+  });
+
+  app.querySelectorAll('[data-cp-cancel]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.cpanelMail.rowAction = null;
+      renderDashboard();
+    });
+  });
+
+  app.querySelectorAll('[data-cp-form="use-smtp"]').forEach((form) => {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = form.dataset.email;
+      const password = String(new FormData(form).get('password') || '');
+      const submitBtn = form.querySelector('button[type="submit"]');
+      setBtnLoading(submitBtn, true, 'Conectando…');
+      try {
+        await api('/api/admin/cpanel/mail/use-smtp', {
+          method: 'POST',
+          body: JSON.stringify({ email, password }),
+        });
+        state.cpanelMail.rowAction = null;
+        state.dnsBundle = null;
+        await refreshOverview();
+        loadDns({ silent: true });
+        toast(`${email} ahora es tu correo emisor en Dispatch`);
+        renderDashboard();
+      } catch (err) {
+        setBtnLoading(submitBtn, false);
+        const extra = err.data?.verify?.message ? ` (${err.data.verify.message})` : '';
+        toast(err.message + extra, 'error');
+      }
+    });
+  });
+
+  app.querySelectorAll('[data-cp-form="password"]').forEach((form) => {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = form.dataset.email;
+      const password = String(new FormData(form).get('password') || '');
+      const submitBtn = form.querySelector('button[type="submit"]');
+      setBtnLoading(submitBtn, true, 'Guardando…');
+      try {
+        const res = await api('/api/admin/cpanel/mail/password', {
+          method: 'POST',
+          body: JSON.stringify({ email, password }),
+        });
+        state.cpanelMail.rowAction = null;
+        toast(res.syncedSmtp
+          ? 'Contraseña actualizada en cPanel y sincronizada con Dispatch'
+          : `Contraseña actualizada para ${email}`);
+        renderDashboard();
+      } catch (err) {
+        setBtnLoading(submitBtn, false);
+        toast(err.message, 'error');
+      }
+    });
+  });
+
+  app.querySelectorAll('[data-cp-confirm-delete]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const email = btn.dataset.cpConfirmDelete;
+      setBtnLoading(btn, true, 'Eliminando…');
+      try {
+        await api('/api/admin/cpanel/mail/delete', {
+          method: 'POST',
+          body: JSON.stringify({ email }),
+        });
+        state.cpanelMail.rowAction = null;
+        toast(`Buzón ${email} eliminado de cPanel`);
+        await loadCpanelMail();
+      } catch (err) {
+        toast(err.message, 'error');
+        renderDashboard();
+      }
+    });
+  });
+
+  app.querySelector('[data-action="cp-enable-dkim"]')?.addEventListener('click', async (e) => {
+    const domain = document.getElementById('cp-dkim-domain')?.value || state.overview?.settings?.domain;
+    setBtnLoading(e.currentTarget, true, 'Activando DKIM…');
+    try {
+      const res = await api('/api/admin/cpanel/mail/enable-dkim', {
+        method: 'POST',
+        body: JSON.stringify({ domain }),
+      });
+      state.cpanelMail.dkimResult = { ok: true, message: res.message };
+      toast(res.message);
+      renderDashboard();
+    } catch (err) {
+      state.cpanelMail.dkimResult = { ok: false, message: err.message };
+      toast(err.message, 'error');
+      renderDashboard();
+    }
   });
 
   // Reload Logs
@@ -2963,6 +3473,22 @@ async function loadDns({ silent = false } = {}) {
     state.dnsBundle = await api('/api/admin/dns');
   } catch (err) {
     if (!silent) toast(err.message, 'error');
+  }
+}
+
+async function loadCpanelMail() {
+  state.cpanelMail.loading = true;
+  renderDashboard();
+  try {
+    const data = await api('/api/admin/cpanel/mail');
+    state.cpanelMail.domains = data.domains || [];
+    state.cpanelMail.emails = data.emails || [];
+    state.cpanelMail.loaded = true;
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    state.cpanelMail.loading = false;
+    renderDashboard();
   }
 }
 

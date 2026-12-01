@@ -14,6 +14,7 @@ function defaultState() {
     meta: {},
     users: [],
     settings: null,
+    cpanel: null,
     apiKeys: [],
     mailLogs: [],
     sequences: { users: 1, apiKeys: 1, mailLogs: 1 },
@@ -85,6 +86,26 @@ function saveSettings(data) {
   };
   persist();
   return state.settings;
+}
+
+function getCpanelConfig() {
+  return state.cpanel || null;
+}
+
+function saveCpanelConfig({ url, user, token }) {
+  state.cpanel = {
+    url: String(url || '').trim(),
+    user: String(user || '').trim(),
+    token: String(token || '').trim(),
+    updated_at: new Date().toISOString(),
+  };
+  persist();
+  return state.cpanel;
+}
+
+function clearCpanelConfig() {
+  state.cpanel = null;
+  persist();
 }
 
 function createUser(email, passwordHash) {
@@ -186,6 +207,9 @@ module.exports = {
   markSetupComplete,
   getSettings,
   saveSettings,
+  getCpanelConfig,
+  saveCpanelConfig,
+  clearCpanelConfig,
   createUser,
   findUserByEmail,
   getAdminUser,

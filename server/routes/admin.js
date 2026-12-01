@@ -6,6 +6,9 @@ const {
   revokeApiKey,
   getSettings,
   saveSettings,
+  getCpanelConfig,
+  saveCpanelConfig,
+  clearCpanelConfig,
 } = require('../db');
 const { requireAdmin, generateApiKey } = require('../middleware/auth');
 const { resolvePublicUrl } = require('../config');
@@ -16,13 +19,43 @@ const {
   extractDomain,
 } = require('../services/mail');
 const {
+  normalizeCpanelUrl,
   testCpanelConnection,
   syncDnsToCpanel,
+  listCpanelDomains,
+  listCpanelEmails,
+  createCpanelEmail,
+  changeCpanelEmailPassword,
+  deleteCpanelEmail,
+  getCpanelClientSettings,
+  enableCpanelDkim,
 } = require('../services/cpanel');
 
 const router = express.Router();
 
 router.use(requireAdmin);
+
+function publicCpanelStatus() {
+  const cfg = getCpanelConfig();
+  if (!cfg || !cfg.token) return { connected: false, url: '', user: '', updatedAt: null };
+  return {
+    connected: true,
+    url: cfg.url,
+    user: cfg.user,
+    updatedAt: cfg.updated_at || null,
+  };
+}
+
+function resolveCpanelCreds(body = {}) {
+  const saved = getCpanelConfig();
+  const cpanelUrl = String(body.cpanelUrl || saved?.url || '').trim();
+  const cpanelUser = String(body.cpanelUser || saved?.user || '').trim();
+  const cpanelToken = String(body.cpanelToken || saved?.token || '').trim();
+  if (!cpanelUrl || !cpanelUser || !cpanelToken) {
+    throw new Error('Conecta tu cPanel primero (URL, usuario y API Token).');
+  }
+  return { cpanelUrl, cpanelUser, cpanelToken };
+}
 
 async function buildAdminDnsBundle(settings) {
   const suggest = await suggestDnsRecordsAsync(settings.domain, settings.smtp_host);
@@ -63,6 +96,7 @@ router.get('/overview', (req, res) => {
           domain: settings.domain,
         }
       : null,
+    cpanel: publicCpanelStatus(),
     apiKeys: keys,
     publicUrl: resolvePublicUrl() || `${req.protocol}://${req.get('host')}`,
   });
@@ -107,22 +141,232 @@ router.get('/dns', async (_req, res) => {
   res.json(await buildAdminDnsBundle(settings));
 });
 
-router.post('/cpanel/test', async (req, res) => {
-  const settings = getSettings();
+/* ============================================================================
+   CPANEL CONNECTION & MAIL-ONLY MANAGEMENT (UAPI)
+   ============================================================================ */
+router.get('/cpanel/status', (_req, res) => {
+  res.json(publicCpanelStatus());
+});
+
+router.post('/cpanel/connect', async (req, res) => {
   const schema = z.object({
     cpanelUrl: z.string().min(1),
     cpanelUser: z.string().min(1),
     cpanelToken: z.string().min(1),
-    domain: z.string().optional(),
   });
   const parsed = schema.safeParse(req.body || {});
   if (!parsed.success) {
     return res.status(400).json({ error: 'Completa URL de cPanel, usuario y API Token' });
   }
-  const domain = extractDomain(parsed.data.domain || settings?.domain || '');
+  try {
+    const url = normalizeCpanelUrl(parsed.data.cpanelUrl);
+    const creds = {
+      cpanelUrl: url,
+      cpanelUser: parsed.data.cpanelUser.trim(),
+      cpanelToken: parsed.data.cpanelToken.trim(),
+    };
+    const [domains, emails] = await Promise.all([
+      listCpanelDomains(creds),
+      listCpanelEmails(creds),
+    ]);
+    saveCpanelConfig({ url, user: creds.cpanelUser, token: creds.cpanelToken });
+    res.json({
+      ok: true,
+      cpanel: publicCpanelStatus(),
+      domains,
+      emails,
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post('/cpanel/disconnect', (_req, res) => {
+  clearCpanelConfig();
+  res.json({ ok: true, cpanel: publicCpanelStatus() });
+});
+
+router.get('/cpanel/mail', async (_req, res) => {
+  try {
+    const creds = resolveCpanelCreds();
+    const [domains, emails] = await Promise.all([
+      listCpanelDomains(creds),
+      listCpanelEmails(creds),
+    ]);
+    res.json({
+      ok: true,
+      cpanel: publicCpanelStatus(),
+      domains,
+      emails,
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post('/cpanel/mail/create', async (req, res) => {
+  const schema = z.object({
+    email: z.string().min(1),
+    domain: z.string().min(1),
+    password: z.string().min(6),
+    quota: z.coerce.number().int().min(0).default(500),
+    useAsSmtp: z.boolean().optional().default(false),
+    fromName: z.string().optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Completa usuario, dominio y una contraseña de al menos 6 caracteres' });
+  }
+  try {
+    const creds = resolveCpanelCreds();
+    const created = await createCpanelEmail({
+      ...creds,
+      email: parsed.data.email,
+      domain: parsed.data.domain,
+      password: parsed.data.password,
+      quota: parsed.data.quota,
+    });
+
+    let smtpActivated = false;
+    if (parsed.data.useAsSmtp) {
+      const clientCfg = await getCpanelClientSettings({ ...creds, email: created.email });
+      const current = getSettings();
+      saveSettings({
+        smtp_host: clientCfg.smtpHost,
+        smtp_port: clientCfg.smtpPort,
+        smtp_secure: clientCfg.smtpSecure ? 1 : 0,
+        smtp_user: created.email,
+        smtp_pass: parsed.data.password,
+        from_email: created.email,
+        from_name: parsed.data.fromName?.trim() || current?.from_name || created.user,
+        domain: created.domain,
+      });
+      smtpActivated = true;
+    }
+
+    res.json({ ok: true, ...created, smtpActivated });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post('/cpanel/mail/password', async (req, res) => {
+  const schema = z.object({
+    email: z.string().email(),
+    password: z.string().min(6),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Email válido y contraseña de al menos 6 caracteres' });
+  }
+  try {
+    const creds = resolveCpanelCreds();
+    const resChange = await changeCpanelEmailPassword({
+      ...creds,
+      email: parsed.data.email,
+      password: parsed.data.password,
+    });
+
+    // Sincroniza automáticamente si esta cuenta es el SMTP activo de Dispatch
+    const current = getSettings();
+    let syncedSmtp = false;
+    if (current && current.smtp_user?.toLowerCase() === resChange.email) {
+      saveSettings({ ...current, smtp_pass: parsed.data.password });
+      syncedSmtp = true;
+    }
+
+    res.json({ ok: true, email: resChange.email, syncedSmtp });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post('/cpanel/mail/delete', async (req, res) => {
+  const schema = z.object({
+    email: z.string().email(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Email inválido' });
+  }
+  try {
+    const creds = resolveCpanelCreds();
+    const result = await deleteCpanelEmail({ ...creds, email: parsed.data.email });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post('/cpanel/mail/use-smtp', async (req, res) => {
+  const schema = z.object({
+    email: z.string().email(),
+    password: z.string().min(1),
+    fromName: z.string().optional(),
+    skipVerify: z.boolean().optional().default(false),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Ingresa el email y contraseña del buzón' });
+  }
+  try {
+    const creds = resolveCpanelCreds();
+    const email = parsed.data.email.trim().toLowerCase();
+    const domain = extractDomain(email);
+    const clientCfg = await getCpanelClientSettings({ ...creds, email });
+    const current = getSettings();
+
+    const next = {
+      smtp_host: clientCfg.smtpHost,
+      smtp_port: clientCfg.smtpPort,
+      smtp_secure: clientCfg.smtpSecure ? 1 : 0,
+      smtp_user: email,
+      smtp_pass: parsed.data.password,
+      from_email: email,
+      from_name: parsed.data.fromName?.trim() || current?.from_name || email.split('@')[0],
+      domain,
+    };
+
+    if (!parsed.data.skipVerify) {
+      const verify = await verifySmtp(next);
+      if (!verify.ok) {
+        return res.status(400).json({ error: 'No se pudo autenticar ese buzón por SMTP', verify });
+      }
+    }
+
+    saveSettings(next);
+    res.json({
+      ok: true,
+      email,
+      smtpHost: next.smtp_host,
+      smtpPort: next.smtp_port,
+      smtpSecure: Boolean(next.smtp_secure),
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post('/cpanel/mail/enable-dkim', async (req, res) => {
+  const settings = getSettings();
+  const domain = extractDomain(req.body?.domain || settings?.domain || '');
   if (!domain) return res.status(400).json({ error: 'Dominio requerido' });
   try {
-    const result = await testCpanelConnection({ ...parsed.data, domain });
+    const creds = resolveCpanelCreds(req.body || {});
+    const result = await enableCpanelDkim({ ...creds, domain });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post('/cpanel/test', async (req, res) => {
+  const settings = getSettings();
+  try {
+    const creds = resolveCpanelCreds(req.body || {});
+    const domain = extractDomain(req.body?.domain || settings?.domain || '');
+    if (!domain) return res.status(400).json({ error: 'Dominio requerido' });
+    const result = await testCpanelConnection({ ...creds, domain });
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -134,19 +378,11 @@ router.post('/cpanel/sync-dns', async (req, res) => {
   if (!settings) {
     return res.status(400).json({ error: 'Sin configuración base' });
   }
-  const schema = z.object({
-    cpanelUrl: z.string().min(1),
-    cpanelUser: z.string().min(1),
-    cpanelToken: z.string().min(1),
-  });
-  const parsed = schema.safeParse(req.body || {});
-  if (!parsed.success) {
-    return res.status(400).json({ error: 'Completa URL de cPanel, usuario y API Token' });
-  }
   try {
+    const creds = resolveCpanelCreds(req.body || {});
     const bundle = await buildAdminDnsBundle(settings);
     const synced = await syncDnsToCpanel({
-      ...parsed.data,
+      ...creds,
       domain: settings.domain,
       records: bundle.suggest.records,
     });
