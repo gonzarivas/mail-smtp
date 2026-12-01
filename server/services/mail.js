@@ -296,24 +296,288 @@ async function suggestDnsRecordsAsync(domain, smtpHost) {
   return suggestDnsRecords(domain, smtpHost, { publicIp, dkim });
 }
 
-async function checkDns(domain, { selector = 'mail', expectedIp = null } = {}) {
+function normalizeDkimKey(txt) {
+  if (!txt) return '';
+  const m = String(txt).match(/p=([A-Za-z0-9+/=\s]+)/);
+  return m ? m[1].replace(/\s+/g, '') : '';
+}
+
+function buildMergedSpf(existingSpf, { domain, publicIp }) {
+  const publicMailHost = `mail.${domain}`;
+  const additions = [];
+  if (publicIp) additions.push(`ip4:${publicIp}`);
+  additions.push(`a:${publicMailHost}`);
+
+  if (!existingSpf) {
+    return `v=spf1 ${additions.join(' ')} mx ~all`;
+  }
+
+  const tokens = existingSpf.trim().split(/\s+/);
+  const qualifier = tokens.find((t) => /^[~?+-]all$/i.test(t)) || '~all';
+  const body = tokens.filter((t) => !/^v=spf1$/i.test(t) && !/^[~?+-]all$/i.test(t));
+
+  for (const add of additions.reverse()) {
+    if (!body.some((t) => t.toLowerCase() === add.toLowerCase())) {
+      body.unshift(add);
+    }
+  }
+
+  return `v=spf1 ${body.join(' ')} ${qualifier === '-all' ? '~all' : qualifier}`;
+}
+
+function checkSpfAuthorizes(spfValue, { domain, publicIp, mxRecords = [] }) {
+  if (!spfValue) return false;
+  const lower = spfValue.toLowerCase();
+  const publicMailHost = `mail.${domain}`.toLowerCase();
+
+  if (publicIp && lower.includes(`ip4:${publicIp}`)) return true;
+  if (lower.includes(`a:${publicMailHost}`)) return true;
+  if (/\bmx\b/.test(lower) && mxRecords.some((m) => m.toLowerCase().includes(publicMailHost))) {
+    return true;
+  }
+  return false;
+}
+
+function buildDeliverabilityReport(result, { domain, isInternal, expectedIp, dkimLocal }) {
+  const publicMailHost = `mail.${domain}`;
+  const targetIp = expectedIp || result.a.records[0] || null;
+  const items = [];
+
+  // 1. SPF (Crítico)
+  const spfSuggested = isInternal
+    ? buildMergedSpf(result.spf.records[0], { domain, publicIp: targetIp })
+    : `v=spf1 a mx ~all`;
+
+  if (!result.spf.found) {
+    items.push({
+      id: 'spf',
+      title: 'Publicar registro SPF',
+      severity: 'critical',
+      ok: false,
+      summary: 'No existe registro SPF en tu dominio. Sin SPF, Gmail y Outlook marcan los correos como sospechosos o spam.',
+      current: null,
+      action: `Crea un registro TXT en la raíz (@) de ${domain} con el siguiente valor:`,
+      recordType: 'TXT',
+      recordName: '@',
+      suggestedValue: spfSuggested,
+    });
+  } else if (result.spf.duplicate) {
+    items.push({
+      id: 'spf',
+      title: 'Corregir registros SPF duplicados',
+      severity: 'critical',
+      ok: false,
+      summary: `Se detectaron ${result.spf.records.length} registros SPF. Tener más de un TXT v=spf1 invalida la comprobación SPF y envía los correos a spam.`,
+      current: result.spf.records.join(' | '),
+      action: 'Deja un único registro TXT SPF en la raíz (@) combinando todos tus emisores:',
+      recordType: 'TXT',
+      recordName: '@',
+      suggestedValue: spfSuggested,
+    });
+  } else if (isInternal && !result.spf.authorizesServer) {
+    items.push({
+      id: 'spf',
+      title: 'Autorizar tu servidor VPS en el SPF existente',
+      severity: 'critical',
+      ok: false,
+      summary: 'Ya tienes un SPF publicado, pero NO incluye tu servidor VPS. Por eso Gmail considera el envío no autorizado y lo manda a spam.',
+      current: result.spf.records[0],
+      action: 'Edita tu registro TXT SPF actual en @ (sin crear uno duplicado) y reemplázalo por este valor combinado que mantiene tus otros servicios:',
+      recordType: 'TXT',
+      recordName: '@',
+      suggestedValue: spfSuggested,
+    });
+  } else {
+    items.push({
+      id: 'spf',
+      title: 'SPF válido y autorizando tu servidor',
+      severity: 'critical',
+      ok: true,
+      summary: 'Tu dominio autoriza correctamente los envíos desde este servidor.',
+      current: result.spf.records[0],
+      action: null,
+    });
+  }
+
+  // 2. DKIM (Crítico)
+  const dkimName = `${result.dkim.selector}._domainkey`;
+  if (!result.dkim.found) {
+    items.push({
+      id: 'dkim',
+      title: 'Publicar firma digital DKIM',
+      severity: 'critical',
+      ok: false,
+      summary: 'Sin DKIM los destinatarios no pueden comprobar que el correo fue firmado por tu servidor. Es uno de los filtros anti-spam más estrictos de Gmail.',
+      current: null,
+      action: dkimLocal?.found
+        ? `Crea un registro TXT llamado ${dkimName} en tu DNS y pega exactamente esta clave generada por tu servidor:`
+        : `Espera a que mail-init genere la clave y crea el registro TXT ${dkimName}.`,
+      recordType: 'TXT',
+      recordName: dkimName,
+      suggestedValue: dkimLocal?.value || null,
+    });
+  } else if (dkimLocal?.found && !result.dkim.matchesLocal) {
+    items.push({
+      id: 'dkim',
+      title: 'Actualizar clave DKIM (no coincide con el servidor)',
+      severity: 'critical',
+      ok: false,
+      summary: 'Existe un registro DKIM en tu DNS, pero su clave pública no coincide con la que firma tu servidor actualmente.',
+      current: result.dkim.records[0],
+      action: `Actualiza el registro TXT ${dkimName} con la clave actual de tu servidor:`,
+      recordType: 'TXT',
+      recordName: dkimName,
+      suggestedValue: dkimLocal.value,
+    });
+  } else {
+    items.push({
+      id: 'dkim',
+      title: 'Firma DKIM publicada y verificada',
+      severity: 'critical',
+      ok: true,
+      summary: dkimLocal?.found
+        ? 'La clave pública en tu DNS coincide exactamente con la del servidor.'
+        : 'Registro TXT DKIM detectado correctamente.',
+      current: result.dkim.records[0],
+      action: null,
+    });
+  }
+
+  // 3. Registro A para mail.<domain> (Crítico en Coolify / SMTP propio)
+  if (isInternal) {
+    if (!result.a.ok) {
+      items.push({
+        id: 'a',
+        title: `Apuntar ${publicMailHost} a tu VPS`,
+        severity: 'critical',
+        ok: false,
+        summary: result.a.found
+          ? `${publicMailHost} apunta a ${result.a.records.join(', ')}, pero la IP detectada de tu VPS es ${expectedIp}.`
+          : `No existe el registro A para ${publicMailHost}. Es necesario para identificar tu servidor SMTP.`,
+        current: result.a.records[0] || null,
+        action: `Crea o actualiza el registro A llamado "mail" apuntando a tu IP (en Cloudflare usa nube gris / DNS only):`,
+        recordType: 'A',
+        recordName: 'mail',
+        suggestedValue: targetIp || 'IP_PUBLICA_DEL_VPS',
+      });
+    } else {
+      items.push({
+        id: 'a',
+        title: `Registro A (${publicMailHost}) correcto`,
+        severity: 'critical',
+        ok: true,
+        summary: `${publicMailHost} apunta correctamente a la IP del servidor (${result.a.records[0]}).`,
+        current: result.a.records[0],
+        action: null,
+      });
+    }
+  }
+
+  // 4. DMARC (Muy importante)
+  const dmarcSuggested = `v=DMARC1; p=none; rua=mailto:dmarc@${domain}; pct=100`;
+  if (!result.dmarc.ok) {
+    items.push({
+      id: 'dmarc',
+      title: result.dmarc.misplacedAtRoot
+        ? 'Mover DMARC de la raíz (@) a _dmarc'
+        : 'Publicar política DMARC en _dmarc',
+      severity: 'high',
+      ok: false,
+      summary: result.dmarc.misplacedAtRoot
+        ? 'Detectamos un registro v=DMARC1 en la raíz (@), pero los proveedores de correo lo ignoran ahí: debe ir en el subdominio _dmarc.'
+        : 'Gmail y Yahoo exigen un registro DMARC en _dmarc para remitentes de dominio propio.',
+      current: result.dmarc.misplacedAtRoot ? result.dmarc.misplacedValue : null,
+      action: result.dmarc.misplacedAtRoot
+        ? 'Crea un registro TXT con nombre "_dmarc" y borra el v=DMARC1 que está puesto en la raíz (@):'
+        : 'Crea un registro TXT con nombre "_dmarc" y el siguiente valor:',
+      recordType: 'TXT',
+      recordName: '_dmarc',
+      suggestedValue: dmarcSuggested,
+    });
+  } else {
+    items.push({
+      id: 'dmarc',
+      title: 'Política DMARC activa en _dmarc',
+      severity: 'high',
+      ok: true,
+      summary: 'Tu dominio publica correctamente su política DMARC.',
+      current: result.dmarc.records[0],
+      action: null,
+    });
+  }
+
+  // 5. Reverse DNS / PTR (Muy importante en VPS propio)
+  if (isInternal) {
+    if (!result.ptr.ok) {
+      items.push({
+        id: 'ptr',
+        title: 'Configurar Reverse DNS (PTR) en tu VPS',
+        severity: 'high',
+        ok: false,
+        summary: result.ptr.records.length
+          ? `Tu IP (${targetIp || 'VPS'}) resuelve en reversa a "${result.ptr.records[0]}" (genérico del proveedor) en vez de "${publicMailHost}". Gmail suele mandar a spam correos desde IPs con PTR genérico.`
+          : `No se detectó un Reverse DNS (PTR) apuntando a ${publicMailHost}.`,
+        current: result.ptr.records[0] || null,
+        action: `En el panel de tu proveedor VPS (Contabo → Reverse DNS Management, Hetzner, DigitalOcean, etc.), asigna este PTR a la IP ${targetIp || 'de tu servidor'}:`,
+        recordType: 'PTR',
+        recordName: targetIp || 'IP VPS',
+        suggestedValue: publicMailHost,
+      });
+    } else {
+      items.push({
+        id: 'ptr',
+        title: 'Reverse DNS (PTR) verificado',
+        severity: 'high',
+        ok: true,
+        summary: `Tu IP resuelve correctamente en reversa a ${result.ptr.records[0]}.`,
+        current: result.ptr.records[0],
+        action: null,
+      });
+    }
+  }
+
+  const requiredItems = items.filter((i) => i.severity !== 'optional');
+  const passed = requiredItems.filter((i) => i.ok).length;
+  const total = requiredItems.length;
+  const pendingCritical = requiredItems.filter((i) => !i.ok && i.severity === 'critical').length;
+  const pendingHigh = requiredItems.filter((i) => !i.ok && i.severity === 'high').length;
+  const percent = total ? Math.round((passed / total) * 100) : 100;
+  const status = pendingCritical > 0 ? 'critical' : pendingHigh > 0 ? 'warning' : 'ready';
+
+  // Sort: pending critical -> pending high -> ok items
+  const sevWeight = { critical: 0, high: 1, optional: 2 };
+  const sorted = [...items].sort((a, b) => {
+    if (a.ok !== b.ok) return a.ok ? 1 : -1;
+    return (sevWeight[a.severity] ?? 9) - (sevWeight[b.severity] ?? 9);
+  });
+
+  return {
+    score: { passed, total, percent, status, pendingCritical, pendingHigh, pendingTotal: total - passed },
+    items: sorted,
+  };
+}
+
+async function checkDns(domain, { selector = 'mail', expectedIp = null, smtpHost = '' } = {}) {
   const d = extractDomain(domain);
-  const dkimLocal = readDkimRecord(d);
+  const isInternal = !smtpHost || isInternalSmtpHost(smtpHost);
+  const dkimLocal = isInternal ? readDkimRecord(d) : null;
   const dkimSelector = dkimLocal?.selector || selector;
+  const publicMailHost = `mail.${d}`;
 
   const result = {
     domain: d,
     a: { found: false, records: [], ok: false, expectedIp: expectedIp || null },
-    spf: { found: false, records: [], ok: false },
-    dkim: { found: false, records: [], ok: false, selector: dkimSelector, localReady: Boolean(dkimLocal?.found) },
-    dmarc: { found: false, records: [], ok: false },
+    spf: { found: false, records: [], ok: false, duplicate: false, authorizesServer: false },
+    dkim: { found: false, records: [], ok: false, selector: dkimSelector, localReady: Boolean(dkimLocal?.found), matchesLocal: null },
+    dmarc: { found: false, records: [], ok: false, misplacedAtRoot: false, misplacedValue: null },
+    ptr: { found: false, records: [], ok: false, ip: expectedIp || null, expectedHost: publicMailHost },
     mx: { found: false, records: [], ok: false },
   };
 
   await Promise.all([
     (async () => {
       try {
-        const ips = await dns.resolve4(`mail.${d}`);
+        const ips = await dns.resolve4(publicMailHost);
         result.a.records = ips;
         result.a.found = ips.length > 0;
         result.a.ok = expectedIp ? ips.includes(expectedIp) : ips.length > 0;
@@ -328,7 +592,13 @@ async function checkDns(domain, { selector = 'mail', expectedIp = null } = {}) {
         const spf = flat.filter((r) => r.toLowerCase().startsWith('v=spf1'));
         result.spf.records = spf;
         result.spf.found = spf.length > 0;
-        result.spf.ok = spf.some((r) => /v=spf1/i.test(r));
+        result.spf.duplicate = spf.length > 1;
+
+        const rootDmarc = flat.find((r) => r.toLowerCase().startsWith('v=dmarc1'));
+        if (rootDmarc) {
+          result.dmarc.misplacedAtRoot = true;
+          result.dmarc.misplacedValue = rootDmarc;
+        }
       } catch {
         // no TXT / NXDOMAIN
       }
@@ -340,7 +610,14 @@ async function checkDns(domain, { selector = 'mail', expectedIp = null } = {}) {
         const dkim = flat.filter((r) => r.toLowerCase().includes('dkim1'));
         result.dkim.records = dkim;
         result.dkim.found = dkim.length > 0;
-        result.dkim.ok = dkim.length > 0;
+        if (dkimLocal?.found && dkim.length > 0) {
+          const localKey = normalizeDkimKey(dkimLocal.value);
+          const matches = dkim.some((rec) => normalizeDkimKey(rec) === localKey);
+          result.dkim.matchesLocal = matches;
+          result.dkim.ok = matches;
+        } else {
+          result.dkim.ok = dkim.length > 0;
+        }
       } catch {
         // missing DKIM TXT
       }
@@ -370,6 +647,38 @@ async function checkDns(domain, { selector = 'mail', expectedIp = null } = {}) {
       }
     })(),
   ]);
+
+  // Evaluate SPF authorization now that A and MX are resolved
+  const targetIp = expectedIp || result.a.records[0] || null;
+  if (result.spf.found && !result.spf.duplicate) {
+    result.spf.authorizesServer = isInternal
+      ? checkSpfAuthorizes(result.spf.records[0], { domain: d, publicIp: targetIp, mxRecords: result.mx.records })
+      : true;
+    result.spf.ok = result.spf.authorizesServer;
+  }
+
+  // Evaluate Reverse DNS (PTR) for internal/VPS SMTP
+  result.ptr.ip = targetIp;
+  if (isInternal && targetIp) {
+    try {
+      const hosts = await dns.reverse(targetIp);
+      const cleanHosts = hosts.map((h) => h.replace(/\.$/, '').toLowerCase());
+      result.ptr.records = cleanHosts;
+      result.ptr.found = cleanHosts.length > 0;
+      result.ptr.ok = cleanHosts.some((h) => h === publicMailHost.toLowerCase() || h.endsWith(`.${d}`));
+    } catch {
+      // no PTR record
+    }
+  } else if (!isInternal) {
+    result.ptr.ok = true;
+  }
+
+  result.deliverability = buildDeliverabilityReport(result, {
+    domain: d,
+    isInternal,
+    expectedIp: targetIp,
+    dkimLocal,
+  });
 
   return result;
 }

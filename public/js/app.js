@@ -443,20 +443,131 @@ function formatDnsZoneText(suggest) {
     .join('\n');
 }
 
+function renderDeliverabilityPanel(check) {
+  const report = check?.deliverability;
+  if (!report) return '';
+  const { score, items } = report;
+
+  const heading =
+    score.status === 'ready'
+      ? 'Entregabilidad lista · Baja probabilidad de Spam'
+      : score.status === 'critical'
+        ? `Riesgo alto de Spam · ${score.pendingCritical} ajuste${score.pendingCritical > 1 ? 's' : ''} crítico${score.pendingCritical > 1 ? 's' : ''} pendiente${score.pendingCritical > 1 ? 's' : ''}`
+        : `Casi listo · ${score.pendingHigh} mejora${score.pendingHigh > 1 ? 's' : ''} importante${score.pendingHigh > 1 ? 's' : ''} recomendada${score.pendingHigh > 1 ? 's' : ''}`;
+
+  const subtitle =
+    score.status === 'ready'
+      ? 'SPF, DKIM, DMARC y Reverse DNS están alineados para llegar a la bandeja principal de Gmail y Outlook.'
+      : 'Completa los puntos marcados como Crítico y Muy importante en tu DNS o panel VPS para evitar caer en Spam.';
+
+  const scoreBadgeClass =
+    score.status === 'ready' ? 'badge-ok' : score.status === 'critical' ? 'badge-bad' : 'badge-warn';
+
+  return `
+    <div class="deliverability-box status-${esc(score.status)}">
+      <div class="deliverability-head">
+        <div class="deliverability-head-top">
+          <div class="deliverability-title-wrap">
+            ${score.status === 'ready' ? ICONS.checkCircle : ICONS.shield}
+            <div>
+              <h3>${esc(heading)}</h3>
+              <p class="deliverability-subtitle">${esc(subtitle)}</p>
+            </div>
+          </div>
+          <span class="badge ${scoreBadgeClass}">${score.passed} / ${score.total} listos (${score.percent}%)</span>
+        </div>
+        <div class="deliverability-meter" aria-label="Progreso anti-spam ${score.percent}%">
+          <span style="width:${score.percent}%"></span>
+        </div>
+      </div>
+
+      <div class="diag-list">
+        ${items.map((item) => {
+          const icoClass = item.ok ? 'ok' : item.severity === 'critical' ? 'critical' : 'high';
+          const badgeHtml = item.ok
+            ? '<span class="badge badge-ok">Verificado</span>'
+            : item.severity === 'critical'
+              ? '<span class="badge badge-bad">Crítico · Evita Spam</span>'
+              : '<span class="badge badge-warn">Muy importante</span>';
+
+          return `
+            <div class="diag-item ${item.ok ? 'is-ok' : ''}">
+              <div class="diag-ico ${icoClass}">
+                ${item.ok ? ICONS.check : ICONS.alert}
+              </div>
+              <div class="diag-content">
+                <div class="diag-top">
+                  <strong>${esc(item.title)}</strong>
+                  ${badgeHtml}
+                </div>
+                <p class="diag-summary">${esc(item.summary)}</p>
+                ${item.current && !item.ok ? `
+                  <div class="diag-current">
+                    <span>Detectado ahora:</span>
+                    <code title="${esc(item.current)}">${esc(item.current)}</code>
+                  </div>
+                ` : ''}
+                ${!item.ok && item.action ? `
+                  <div class="diag-fix">
+                    <div class="diag-fix-label">${esc(item.action)}</div>
+                    ${item.suggestedValue ? `
+                      <div class="diag-fix-row">
+                        <span class="record-type-badge">${esc(item.recordType || 'TXT')}</span>
+                        ${item.recordName ? `<code>${esc(item.recordName)}</code>` : ''}
+                        <div class="diag-fix-val" title="${esc(item.suggestedValue)}">${esc(item.suggestedValue)}</div>
+                        <button type="button" class="btn btn-secondary btn-sm" data-copy-text="${esc(item.suggestedValue)}">${ICONS.copy} Copiar</button>
+                      </div>
+                    ` : ''}
+                  </div>
+                ` : ''}
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
 function renderDnsStatusCards(check) {
   if (!check) return '';
   const aCard = check.a || { ok: false, records: [] };
   const spfCard = check.spf || { ok: false, records: [] };
   const dkimCard = check.dkim || { ok: false, records: [], selector: 'mail', localReady: false };
   const dmarcCard = check.dmarc || { ok: false, records: [] };
+  const ptrCard = check.ptr || { ok: false, records: [] };
   const mxCard = check.mx || { ok: false, records: [] };
 
+  const spfDetail = spfCard.duplicate
+    ? 'Registros SPF duplicados (inválido).'
+    : spfCard.found && !spfCard.ok
+      ? `No autoriza tu VPS<code>${esc(spfCard.records[0])}</code>`
+      : spfCard.records?.[0]
+        ? `Autorizado<code>${esc(spfCard.records[0])}</code>`
+        : 'Sin TXT <code>v=spf1</code> detectado.';
+
+  const dkimDetail = dkimCard.found && dkimCard.matchesLocal === false
+    ? 'Publicado, pero no coincide con el servidor.'
+    : dkimCard.records?.[0]
+      ? `Publicado en <code>${esc(dkimCard.selector)}._domainkey</code>`
+      : dkimCard.localReady
+        ? 'Clave generada lista para copiar abajo.'
+        : `Publica TXT en <code>${esc(dkimCard.selector)}._domainkey</code>`;
+
+  const dmarcDetail = dmarcCard.records?.[0]
+    ? `Política activa<code>${esc(dmarcCard.records[0])}</code>`
+    : dmarcCard.misplacedAtRoot
+      ? 'Mal ubicado en <code>@</code> (muévelo a <code>_dmarc</code>).'
+      : 'Publica TXT en <code>_dmarc</code>.';
+
   return `
+    ${renderDeliverabilityPanel(check)}
+
     <div class="dns-status-grid">
       <div class="dns-stat-card ${aCard.ok ? 'ok' : ''}">
         <div class="dns-stat-top">
           <strong>A (mail)</strong>
-          <span class="badge ${aCard.ok ? 'badge-ok' : 'badge-warn'}">${aCard.ok ? 'Válido' : 'Pendiente'}</span>
+          <span class="badge ${aCard.ok ? 'badge-ok' : 'badge-bad'}">${aCard.ok ? 'Válido' : 'Pendiente'}</span>
         </div>
         <div class="dns-stat-detail">
           ${aCard.records?.[0]
@@ -468,41 +579,34 @@ function renderDnsStatusCards(check) {
       <div class="dns-stat-card ${spfCard.ok ? 'ok' : ''}">
         <div class="dns-stat-top">
           <strong>SPF</strong>
-          <span class="badge ${spfCard.ok ? 'badge-ok' : 'badge-warn'}">${spfCard.ok ? 'Válido' : 'Pendiente'}</span>
+          <span class="badge ${spfCard.ok ? 'badge-ok' : 'badge-bad'}">${spfCard.ok ? 'Válido' : spfCard.found ? 'Revisar' : 'Pendiente'}</span>
         </div>
-        <div class="dns-stat-detail">
-          ${spfCard.records?.[0]
-            ? `Autorizado<code>${esc(spfCard.records[0])}</code>`
-            : 'Sin TXT <code>v=spf1</code> detectado.'}
-        </div>
+        <div class="dns-stat-detail">${spfDetail}</div>
       </div>
 
       <div class="dns-stat-card ${dkimCard.ok ? 'ok' : ''}">
         <div class="dns-stat-top">
           <strong>DKIM</strong>
-          <span class="badge ${dkimCard.ok ? 'badge-ok' : 'badge-warn'}">${dkimCard.ok ? 'Válido' : 'Pendiente'}</span>
+          <span class="badge ${dkimCard.ok ? 'badge-ok' : 'badge-bad'}">${dkimCard.ok ? 'Válido' : dkimCard.found ? 'No coincide' : 'Pendiente'}</span>
         </div>
-        <div class="dns-stat-detail">
-          ${dkimCard.records?.[0]
-            ? `Publicado en <code>${esc(dkimCard.selector)}._domainkey</code>`
-            : dkimCard.localReady
-              ? 'Clave generada lista para copiar abajo.'
-              : `Publica TXT en <code>${esc(dkimCard.selector)}._domainkey</code>`}
-        </div>
+        <div class="dns-stat-detail">${dkimDetail}</div>
       </div>
 
       <div class="dns-stat-card ${dmarcCard.ok ? 'ok' : ''}">
         <div class="dns-stat-top">
           <strong>DMARC</strong>
-          <span class="badge ${dmarcCard.ok ? 'badge-ok' : 'badge-warn'}">${dmarcCard.ok ? 'Válido' : 'Pendiente'}</span>
+          <span class="badge ${dmarcCard.ok ? 'badge-ok' : 'badge-warn'}">${dmarcCard.ok ? 'Válido' : dmarcCard.misplacedAtRoot ? 'Mal ubicado' : 'Pendiente'}</span>
         </div>
-        <div class="dns-stat-detail">
-          ${dmarcCard.records?.[0]
-            ? `Política activa<code>${esc(dmarcCard.records[0])}</code>`
-            : 'Publica TXT en <code>_dmarc</code>.'}
-        </div>
+        <div class="dns-stat-detail">${dmarcDetail}</div>
       </div>
     </div>
+
+    ${ptrCard.ip ? `
+      <div class="dns-mx-bar">
+        <span><strong>Reverse DNS (PTR)</strong> · IP <code>${esc(ptrCard.ip)}</code> ${ptrCard.records?.[0] ? `→ <code>${esc(ptrCard.records[0])}</code>` : ''}</span>
+        <span class="badge ${ptrCard.ok ? 'badge-ok' : 'badge-warn'}">${ptrCard.ok ? 'Correcto' : `Cambiar a ${esc(ptrCard.expectedHost)}`}</span>
+      </div>
+    ` : ''}
 
     <div class="dns-mx-bar">
       <span><strong>MX</strong> (solo necesario si también recibes correo entrante)</span>
@@ -1548,7 +1652,10 @@ async function refreshDns(rerender = true) {
     });
     state.wizard.dnsCheck = await api('/api/setup/dns-check', {
       method: 'POST',
-      body: JSON.stringify({ domain: state.wizard.domain }),
+      body: JSON.stringify({
+        domain: state.wizard.domain,
+        smtpHost: state.wizard.smtpHost,
+      }),
     });
     if (rerender) {
       toast('Registros DNS actualizados');
@@ -2100,8 +2207,17 @@ function renderDashboard() {
   const adminInitial = adminEmail.charAt(0).toUpperCase();
   const activeKeysCount = (o.apiKeys || []).filter((k) => !k.revoked).length;
 
+  const dnsScore = state.dnsBundle?.check?.deliverability?.score || null;
+
   const navButtons = PORTAL_NAV.map((item) => {
-    const badge = item.id === 'keys' ? `<span class="nav-item-badge">${activeKeysCount}</span>` : '';
+    let badge = '';
+    if (item.id === 'keys') {
+      badge = `<span class="nav-item-badge">${activeKeysCount}</span>`;
+    } else if (item.id === 'dns' && dnsScore) {
+      badge = dnsScore.pendingTotal > 0
+        ? `<span class="nav-item-badge warn">${dnsScore.pendingTotal}</span>`
+        : `<span class="nav-item-badge ok">OK</span>`;
+    }
     return `
       <button type="button" class="nav-item ${state.dashTab === item.id ? 'active' : ''}" data-tab="${item.id}">
         ${ICONS[item.icon]}
@@ -2187,6 +2303,19 @@ function renderDashboard() {
               </div>
             </div>
           </section>
+
+          ${dnsScore && dnsScore.pendingTotal > 0 && state.dashTab !== 'dns' ? `
+            <div class="spam-banner ${dnsScore.status === 'critical' ? 'critical' : ''}">
+              <div class="spam-banner-left">
+                <div class="diag-ico ${dnsScore.status === 'critical' ? 'critical' : 'high'}">${ICONS.shield}</div>
+                <div>
+                  <strong>${dnsScore.status === 'critical' ? 'Tus correos pueden caer en Spam' : 'Recomendaciones anti-spam pendientes'} (${dnsScore.passed}/${dnsScore.total})</strong>
+                  <span>Faltan ${dnsScore.pendingTotal} ajuste${dnsScore.pendingTotal > 1 ? 's' : ''} en el DNS/VPS de <code>${esc(s.domain || '')}</code> para mejorar la entrega en Gmail y Outlook.</span>
+                </div>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" data-tab="dns">Ver qué falta ${ICONS.arrowRight}</button>
+            </div>
+          ` : ''}
 
           ${renderPortalSection(o, s)}
         </main>
@@ -2434,11 +2563,11 @@ async function refreshOverview() {
   state.overview = await api('/api/admin/overview');
 }
 
-async function loadDns() {
+async function loadDns({ silent = false } = {}) {
   try {
     state.dnsBundle = await api('/api/admin/dns');
   } catch (err) {
-    toast(err.message, 'error');
+    if (!silent) toast(err.message, 'error');
   }
 }
 
@@ -2456,6 +2585,14 @@ async function loadDashboard() {
     await refreshOverview();
     state.admin = state.overview.admin;
     renderDashboard();
+    if (!state.dnsBundle) {
+      loadDns({ silent: true }).then(() => {
+        const activeTag = document.activeElement?.tagName;
+        if (state.overview && activeTag !== 'INPUT' && activeTag !== 'TEXTAREA') {
+          renderDashboard();
+        }
+      });
+    }
   } catch (err) {
     if (err.status === 401) {
       state.token = '';

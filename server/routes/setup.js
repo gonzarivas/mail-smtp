@@ -66,21 +66,18 @@ router.get('/preflight', async (_req, res) => {
   const deploy = getDeployDefaults();
   const envCreds = getSmtpCredentialsFromEnv();
 
-  const [publicIp, smtp, dns] = await Promise.all([
+  const [publicIp, smtp] = await Promise.all([
     deploy.coolify ? detectPublicIp() : Promise.resolve(null),
     envCreds
       ? verifySmtp(envCreds)
       : Promise.resolve({ ok: false, skipped: true, message: 'Completa MAIL_DOMAIN y MAIL_PASS para probar automáticamente.' }),
-    deploy.domainConfigured
-      ? checkDns(deploy.domain)
-      : Promise.resolve(null),
   ]);
 
+  const dns = deploy.domainConfigured
+    ? await checkDns(deploy.domain, { expectedIp: publicIp, smtpHost: deploy.smtpHost })
+    : null;
+
   const dkim = deploy.domainConfigured ? readDkimRecord(deploy.domain) : null;
-  if (dns && publicIp && dns.a) {
-    dns.a.expectedIp = publicIp;
-    dns.a.ok = dns.a.records.includes(publicIp);
-  }
 
   res.json({
     coolify: deploy.coolify,
@@ -119,12 +116,13 @@ router.post('/dns-suggest', async (req, res) => {
 
 router.post('/dns-check', async (req, res) => {
   const domain = extractDomain(req.body?.domain || '');
+  const smtpHost = req.body?.smtpHost || '';
   if (!domain) {
     return res.status(400).json({ error: 'Dominio requerido' });
   }
   try {
     const expectedIp = await detectPublicIp();
-    const result = await checkDns(domain, { expectedIp });
+    const result = await checkDns(domain, { expectedIp, smtpHost });
     res.json(result);
   } catch (err) {
     res.status(500).json({ error: err.message || 'Error al consultar DNS' });

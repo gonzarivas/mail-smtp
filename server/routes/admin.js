@@ -82,7 +82,17 @@ router.get('/dns', async (_req, res) => {
     check = await checkDns(settings.domain, {
       selector: suggest.dkim?.selector || 'mail',
       expectedIp: suggest.publicIp || null,
+      smtpHost: settings.smtp_host,
     });
+    // Si ya existía un SPF (ej. Migadu/Google), actualiza el valor sugerido en la tabla para no perderlo
+    const spfItem = check?.deliverability?.items?.find((i) => i.id === 'spf' && i.suggestedValue);
+    const spfRow = suggest.records.find((r) => r.label === 'SPF');
+    if (spfItem && spfRow) {
+      spfRow.value = spfItem.suggestedValue;
+      if (check.spf?.found) {
+        spfRow.note = 'SPF combinado: mantiene tus emisores actuales y autoriza este servidor (edita el existente, no crees uno duplicado).';
+      }
+    }
   } catch {
     check = null;
   }
