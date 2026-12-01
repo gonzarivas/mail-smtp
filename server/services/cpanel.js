@@ -1,3 +1,5 @@
+const http = require('http');
+const https = require('https');
 const { extractDomain } = require('./mail');
 
 function normalizeCpanelUrl(rawUrl) {
@@ -5,7 +7,7 @@ function normalizeCpanelUrl(rawUrl) {
   if (!u) throw new Error('URL de cPanel requerida');
   if (!/^https?:\/\//i.test(u)) u = `https://${u}`;
   const parsed = new URL(u);
-  if (!parsed.port) parsed.port = '2083';
+  if (!parsed.port) parsed.port = parsed.protocol === 'http:' ? '2082' : '2083';
   return `${parsed.protocol}//${parsed.host}`;
 }
 
@@ -38,74 +40,90 @@ function parseZoneRecord(raw) {
   };
 }
 
-async function callCpanelUapi({ cpanelUrl, cpanelUser, cpanelToken, moduleName, funcName, params = {}, method = 'GET' }) {
+function requestJson(urlString, { method, headers, body, allowSelfSigned = false, timeoutMs = 15000 }) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(urlString);
+    const transport = parsed.protocol === 'http:' ? http : https;
+    const req = transport.request(
+      parsed,
+      {
+        method,
+        headers,
+        timeout: timeoutMs,
+        ...(parsed.protocol === 'https:' ? { rejectUnauthorized: !allowSelfSigned } : {}),
+      },
+      (res) => {
+        let raw = '';
+        res.on('data', (chunk) => { raw += chunk; });
+        res.on('end', () => {
+          let json = null;
+          try { json = JSON.parse(raw); } catch {}
+          resolve({ status: res.statusCode || 0, ok: res.statusCode >= 200 && res.statusCode < 300, json, raw });
+        });
+      }
+    );
+    req.on('timeout', () => {
+      req.destroy(Object.assign(new Error('Tiempo de espera agotado al conectar con cPanel.'), { code: 'ETIMEDOUT' }));
+    });
+    req.on('error', reject);
+    if (body) req.write(body);
+    req.end();
+  });
+}
+
+async function callCpanelUapi({ cpanelUrl, cpanelUser, cpanelToken, allowSelfSigned = false, moduleName, funcName, params = {}, method = 'GET' }) {
   const base = normalizeCpanelUrl(cpanelUrl);
   const authHeader = `cpanel ${String(cpanelUser || '').trim()}:${String(cpanelToken || '').trim()}`;
   const endpoint = `${base}/execute/${moduleName}/${funcName}`;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (Array.isArray(v)) {
+      v.forEach((item) => qs.append(k, String(item)));
+    } else if (v !== undefined && v !== null) {
+      qs.append(k, String(v));
+    }
+  }
+  const serialized = qs.toString();
 
+  const headers = {
+    Authorization: authHeader,
+    Accept: 'application/json',
+  };
+  let url = endpoint;
+  let body = null;
+  if (method === 'GET') {
+    if (serialized) url = `${endpoint}?${serialized}`;
+  } else {
+    headers['Content-Type'] = 'application/x-www-form-urlencoded';
+    headers['Content-Length'] = Buffer.byteLength(serialized);
+    body = serialized;
+  }
+
+  let res;
   try {
-    let url = endpoint;
-    const fetchOpts = {
-      method,
-      headers: {
-        Authorization: authHeader,
-        Accept: 'application/json',
-      },
-      signal: controller.signal,
-    };
-
-    if (method === 'GET') {
-      const qs = new URLSearchParams();
-      for (const [k, v] of Object.entries(params)) {
-        if (Array.isArray(v)) {
-          v.forEach((item) => qs.append(k, String(item)));
-        } else if (v !== undefined && v !== null) {
-          qs.append(k, String(v));
-        }
-      }
-      const query = qs.toString();
-      if (query) url = `${endpoint}?${query}`;
-    } else {
-      const form = new URLSearchParams();
-      for (const [k, v] of Object.entries(params)) {
-        if (Array.isArray(v)) {
-          v.forEach((item) => form.append(k, String(item)));
-        } else if (v !== undefined && v !== null) {
-          form.append(k, String(v));
-        }
-      }
-      fetchOpts.headers['Content-Type'] = 'application/x-www-form-urlencoded';
-      fetchOpts.body = form.toString();
-    }
-
-    const res = await fetch(url, fetchOpts);
-    const json = await res.json().catch(() => null);
-
-    if (!res.ok || !json) {
-      throw new Error(`cPanel respondió con HTTP ${res.status}. Revisa URL, puerto 2083, usuario y API Token.`);
-    }
-
-    const result = json.result || json;
-    if (Number(result.status) === 0 || (Array.isArray(result.errors) && result.errors.length)) {
-      const msg = (result.errors || []).join('; ') || 'Error al ejecutar operación en cPanel';
-      throw new Error(msg);
-    }
-
-    return result;
+    res = await requestJson(url, { method, headers, body, allowSelfSigned });
   } catch (err) {
-    if (err.name === 'AbortError') {
-      throw new Error('Tiempo de espera agotado al conectar con cPanel (puerto 2083).');
+    if (err.code === 'DEPTH_ZERO_SELF_SIGNED_CERT' || err.code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' || err.code === 'ERR_TLS_CERT_ALTNAME_INVALID') {
+      throw new Error('Certificado SSL de cPanel no coincide con el host/IP. Activa "Permitir SSL autofirmado / acceso por IP" o usa el hostname SSL de tu hosting.');
     }
     throw err;
-  } finally {
-    clearTimeout(timer);
   }
+
+  if (!res.ok || !res.json) {
+    throw new Error(`cPanel respondió con HTTP ${res.status}. Revisa URL, puerto 2083, usuario y API Token.`);
+  }
+
+  const result = res.json.result || res.json;
+  if (Number(result.status) === 0 || (Array.isArray(result.errors) && result.errors.length)) {
+    const msg = (result.errors || []).join('; ') || 'Error al ejecutar operación en cPanel';
+    throw new Error(msg);
+  }
+
+  return result;
 }
 
-async function fetchCpanelZone({ cpanelUrl, cpanelUser, cpanelToken, domain }) {
+async function fetchCpanelZone({ cpanelUrl, cpanelUser, cpanelToken, allowSelfSigned = false, domain }) {
   const zone = extractDomain(domain);
   if (!zone) throw new Error('Dominio inválido');
 
@@ -113,6 +131,7 @@ async function fetchCpanelZone({ cpanelUrl, cpanelUser, cpanelToken, domain }) {
     cpanelUrl,
     cpanelUser,
     cpanelToken,
+    allowSelfSigned,
     moduleName: 'DNS',
     funcName: 'parse_zone',
     params: { zone },
@@ -166,11 +185,12 @@ function splitTxtChunks(val) {
   return chunks;
 }
 
-async function testCpanelConnection({ cpanelUrl, cpanelUser, cpanelToken, domain }) {
+async function testCpanelConnection({ cpanelUrl, cpanelUser, cpanelToken, allowSelfSigned = false, domain }) {
   const { zone, serial, records } = await fetchCpanelZone({
     cpanelUrl,
     cpanelUser,
     cpanelToken,
+    allowSelfSigned,
     domain,
   });
   return {
@@ -186,11 +206,12 @@ async function testCpanelConnection({ cpanelUrl, cpanelUser, cpanelToken, domain
  * Applies Dispatch's recommended A, SPF, DKIM and DMARC records to a cPanel DNS zone
  * using DNS::parse_zone + DNS::mass_edit_zone (updates existing records safely without duplicating).
  */
-async function syncDnsToCpanel({ cpanelUrl, cpanelUser, cpanelToken, domain, records }) {
+async function syncDnsToCpanel({ cpanelUrl, cpanelUser, cpanelToken, allowSelfSigned = false, domain, records }) {
   const { zone, serial, records: existing } = await fetchCpanelZone({
     cpanelUrl,
     cpanelUser,
     cpanelToken,
+    allowSelfSigned,
     domain,
   });
 
@@ -283,6 +304,7 @@ async function syncDnsToCpanel({ cpanelUrl, cpanelUser, cpanelToken, domain, rec
     cpanelUrl,
     cpanelUser,
     cpanelToken,
+    allowSelfSigned,
     moduleName: 'DNS',
     funcName: 'mass_edit_zone',
     params,
@@ -299,11 +321,12 @@ async function syncDnsToCpanel({ cpanelUrl, cpanelUser, cpanelToken, domain, rec
   };
 }
 
-async function listCpanelDomains({ cpanelUrl, cpanelUser, cpanelToken }) {
+async function listCpanelDomains({ cpanelUrl, cpanelUser, cpanelToken, allowSelfSigned = false }) {
   const result = await callCpanelUapi({
     cpanelUrl,
     cpanelUser,
     cpanelToken,
+    allowSelfSigned,
     moduleName: 'DomainInfo',
     funcName: 'list_domains',
     params: { hide_temporary_domains: 1 },
@@ -323,11 +346,12 @@ async function listCpanelDomains({ cpanelUrl, cpanelUser, cpanelToken }) {
   return [...set];
 }
 
-async function listCpanelEmails({ cpanelUrl, cpanelUser, cpanelToken }) {
+async function listCpanelEmails({ cpanelUrl, cpanelUser, cpanelToken, allowSelfSigned = false }) {
   const result = await callCpanelUapi({
     cpanelUrl,
     cpanelUser,
     cpanelToken,
+    allowSelfSigned,
     moduleName: 'Email',
     funcName: 'list_pops_with_disk',
     params: { get_restrictions: 1 },
@@ -367,7 +391,7 @@ async function listCpanelEmails({ cpanelUrl, cpanelUser, cpanelToken }) {
     .sort((a, b) => a.email.localeCompare(b.email));
 }
 
-async function createCpanelEmail({ cpanelUrl, cpanelUser, cpanelToken, email, domain, password, quota = 500 }) {
+async function createCpanelEmail({ cpanelUrl, cpanelUser, cpanelToken, allowSelfSigned = false, email, domain, password, quota = 500 }) {
   const local = String(email || '').trim().split('@')[0];
   const dom = extractDomain(domain || email);
   if (!local || !dom) throw new Error('Usuario y dominio son requeridos');
@@ -377,6 +401,7 @@ async function createCpanelEmail({ cpanelUrl, cpanelUser, cpanelToken, email, do
     cpanelUrl,
     cpanelUser,
     cpanelToken,
+    allowSelfSigned,
     moduleName: 'Email',
     funcName: 'add_pop',
     params: {
@@ -396,7 +421,7 @@ async function createCpanelEmail({ cpanelUrl, cpanelUser, cpanelToken, email, do
   };
 }
 
-async function changeCpanelEmailPassword({ cpanelUrl, cpanelUser, cpanelToken, email, domain, password }) {
+async function changeCpanelEmailPassword({ cpanelUrl, cpanelUser, cpanelToken, allowSelfSigned = false, email, domain, password }) {
   const full = String(email || '').trim();
   const local = full.includes('@') ? full.split('@')[0] : full;
   const dom = extractDomain(domain || full);
@@ -407,6 +432,7 @@ async function changeCpanelEmailPassword({ cpanelUrl, cpanelUser, cpanelToken, e
     cpanelUrl,
     cpanelUser,
     cpanelToken,
+    allowSelfSigned,
     moduleName: 'Email',
     funcName: 'passwd_pop',
     params: {
@@ -420,7 +446,7 @@ async function changeCpanelEmailPassword({ cpanelUrl, cpanelUser, cpanelToken, e
   return { ok: true, email: `${local}@${dom}`.toLowerCase() };
 }
 
-async function deleteCpanelEmail({ cpanelUrl, cpanelUser, cpanelToken, email, domain }) {
+async function deleteCpanelEmail({ cpanelUrl, cpanelUser, cpanelToken, allowSelfSigned = false, email, domain }) {
   const full = String(email || '').trim();
   const local = full.includes('@') ? full.split('@')[0] : full;
   const dom = extractDomain(domain || full);
@@ -430,6 +456,7 @@ async function deleteCpanelEmail({ cpanelUrl, cpanelUser, cpanelToken, email, do
     cpanelUrl,
     cpanelUser,
     cpanelToken,
+    allowSelfSigned,
     moduleName: 'Email',
     funcName: 'delete_pop',
     params: {
@@ -442,7 +469,7 @@ async function deleteCpanelEmail({ cpanelUrl, cpanelUser, cpanelToken, email, do
   return { ok: true, email: `${local}@${dom}`.toLowerCase() };
 }
 
-async function getCpanelClientSettings({ cpanelUrl, cpanelUser, cpanelToken, email }) {
+async function getCpanelClientSettings({ cpanelUrl, cpanelUser, cpanelToken, allowSelfSigned = false, email }) {
   const full = String(email || '').trim().toLowerCase();
   const dom = extractDomain(full);
   const fallback = {
@@ -456,6 +483,7 @@ async function getCpanelClientSettings({ cpanelUrl, cpanelUser, cpanelToken, ema
       cpanelUrl,
       cpanelUser,
       cpanelToken,
+      allowSelfSigned,
       moduleName: 'Email',
       funcName: 'get_client_settings',
       params: { email: full },
@@ -474,7 +502,7 @@ async function getCpanelClientSettings({ cpanelUrl, cpanelUser, cpanelToken, ema
   }
 }
 
-async function enableCpanelDkim({ cpanelUrl, cpanelUser, cpanelToken, domain }) {
+async function enableCpanelDkim({ cpanelUrl, cpanelUser, cpanelToken, allowSelfSigned = false, domain }) {
   const dom = extractDomain(domain);
   if (!dom) throw new Error('Dominio requerido');
 
@@ -482,6 +510,7 @@ async function enableCpanelDkim({ cpanelUrl, cpanelUser, cpanelToken, domain }) 
     cpanelUrl,
     cpanelUser,
     cpanelToken,
+    allowSelfSigned,
     moduleName: 'EmailAuth',
     funcName: 'enable_dkim',
     params: { domain: dom },

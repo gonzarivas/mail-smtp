@@ -92,11 +92,12 @@ function getCpanelConfig() {
   return state.cpanel || null;
 }
 
-function saveCpanelConfig({ url, user, token }) {
+function saveCpanelConfig({ url, user, token, allowSelfSigned = false }) {
   state.cpanel = {
     url: String(url || '').trim(),
     user: String(user || '').trim(),
     token: String(token || '').trim(),
+    allow_self_signed: Boolean(allowSelfSigned),
     updated_at: new Date().toISOString(),
   };
   persist();

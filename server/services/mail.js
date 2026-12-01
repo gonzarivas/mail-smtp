@@ -199,8 +199,9 @@ function suggestDnsRecords(domain, smtpHost, { publicIp = null, dkim = null } = 
   const publicMailHost = `mail.${d}`;
   const dkimInfo = dkim !== undefined && dkim !== null ? dkim : (isInternalCoolify ? readDkimRecord(d) : null);
 
-  const records = [
-    {
+  const records = [];
+  if (isInternalCoolify) {
+    records.push({
       type: 'A',
       host: publicMailHost,
       name: 'mail',
@@ -209,18 +210,18 @@ function suggestDnsRecords(domain, smtpHost, { publicIp = null, dkim = null } = 
       note: publicIp
         ? 'IP pública detectada automáticamente. Apunta mail a tu VPS de Coolify.'
         : 'Apunta mail.tudominio.com a la IP pública de tu VPS/Coolify.',
-    },
-    {
-      type: 'TXT',
-      label: 'SPF',
-      host: d,
-      name: '@',
-      value: isInternalCoolify
-        ? `v=spf1 a:${publicMailHost} mx ~all`
-        : `v=spf1 a mx include:${host} ~all`,
-      note: 'Autoriza el servidor a enviar correos en nombre del dominio.',
-    },
-  ];
+    });
+  }
+  records.push({
+    type: 'TXT',
+    label: 'SPF',
+    host: d,
+    name: '@',
+    value: isInternalCoolify
+      ? `v=spf1 a:${publicMailHost} mx ~all`
+      : `v=spf1 a mx include:${host} ~all`,
+    note: 'Autoriza el servidor a enviar correos en nombre del dominio.',
+  });
 
   if (dkimInfo?.found) {
     records.push({

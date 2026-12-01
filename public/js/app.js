@@ -709,7 +709,7 @@ function generateStrongPassword(len = 16) {
 function renderCpanelDnsCard(domain, { allowSaved = false } = {}) {
   const cp = state.cpanel;
   const saved = allowSaved && state.overview?.cpanel?.connected ? state.overview.cpanel : null;
-  const defaultUrl = domain ? `https://${domain}:2083` : 'https://tudominio.com:2083';
+  const defaultUrl = 'https://servidor.tuhosting.com:2083';
   const res = cp.result;
   return `
     <div class="cpanel-sync-card">
@@ -2279,22 +2279,21 @@ function renderPortalSection(o, s) {
     const cm = state.cpanelMail;
 
     if (!cpStatus.connected) {
-      const defaultUrl = s.domain ? `https://${s.domain}:2083` : 'https://tudominio.com:2083';
       return `
         <div class="card">
           <div class="card-header">
             <div>
-              <h2>Conectar tu cuenta de cPanel (solo funciones de correo)</h2>
-              <p>Agrega tu API Token una sola vez para crear cuentas de correo, cambiar claves, activar DKIM y elegir el buzón SMTP desde este panel.</p>
+              <h2>Conectar cualquier servidor cPanel (solo funciones de correo)</h2>
+              <p>Puede estar en otro dominio, hosting o IP distinta al dashboard. Agrega el API Token una sola vez para gestionar correos sin entrar a cPanel.</p>
             </div>
             <span class="badge badge-info">cPanel UAPI</span>
           </div>
           <div class="card-body">
             <form id="cpanel-connect-form" style="max-width:680px">
               <div class="field">
-                <label for="cp-conn-url">URL de cPanel</label>
-                <input id="cp-conn-url" name="cpanelUrl" type="text" required value="${esc(state.cpanel.url)}" placeholder="${esc(defaultUrl)}" />
-                <span class="field-hint">Normalmente es <code>https://tudominio.com:2083</code> o la URL de acceso de tu hosting.</span>
+                <label for="cp-conn-url">URL o IP del servidor cPanel</label>
+                <input id="cp-conn-url" name="cpanelUrl" type="text" required value="${esc(state.cpanel.url)}" placeholder="https://servidor.tuhosting.com:2083 o https://IP:2083" />
+                <span class="field-hint">Puede ser cualquier hosting externo, otro dominio o IP directa (puerto <code>2083</code>). Puedes pegar la URL tal cual la ves al entrar a tu cPanel.</span>
               </div>
               <div class="form-grid-2">
                 <div class="field">
@@ -2308,6 +2307,19 @@ function renderPortalSection(o, s) {
                     <button type="button" class="input-eye" data-toggle-pw="cp-conn-token" aria-label="Mostrar token">${ICONS.eye}</button>
                   </div>
                 </div>
+              </div>
+
+              <div class="toggle-list mb-2">
+                <label class="toggle-row" for="cp-allow-self-signed">
+                  <span class="toggle-info">
+                    <strong>Permitir SSL autofirmado / acceso por IP</strong>
+                    <span>Actívalo si conectas usando la IP directa (ej. <code>https://185.x.x.x:2083</code>) o un certificado propio del servidor.</span>
+                  </span>
+                  <span class="switch">
+                    <input type="checkbox" id="cp-allow-self-signed" name="allowSelfSigned" />
+                    <span class="switch-track"></span>
+                  </span>
+                </label>
               </div>
 
               <div class="callout info mb-2">
@@ -3108,6 +3120,7 @@ function bindDashboard() {
           cpanelUrl: String(fd.get('cpanelUrl') || '').trim(),
           cpanelUser: String(fd.get('cpanelUser') || '').trim(),
           cpanelToken: String(fd.get('cpanelToken') || '').trim(),
+          allowSelfSigned: Boolean(document.getElementById('cp-allow-self-signed')?.checked),
         }),
       });
       state.overview.cpanel = data.cpanel;

@@ -37,11 +37,12 @@ router.use(requireAdmin);
 
 function publicCpanelStatus() {
   const cfg = getCpanelConfig();
-  if (!cfg || !cfg.token) return { connected: false, url: '', user: '', updatedAt: null };
+  if (!cfg || !cfg.token) return { connected: false, url: '', user: '', allowSelfSigned: false, updatedAt: null };
   return {
     connected: true,
     url: cfg.url,
     user: cfg.user,
+    allowSelfSigned: Boolean(cfg.allow_self_signed),
     updatedAt: cfg.updated_at || null,
   };
 }
@@ -51,10 +52,12 @@ function resolveCpanelCreds(body = {}) {
   const cpanelUrl = String(body.cpanelUrl || saved?.url || '').trim();
   const cpanelUser = String(body.cpanelUser || saved?.user || '').trim();
   const cpanelToken = String(body.cpanelToken || saved?.token || '').trim();
+  const allowSelfSigned =
+    body.allowSelfSigned !== undefined ? Boolean(body.allowSelfSigned) : Boolean(saved?.allow_self_signed);
   if (!cpanelUrl || !cpanelUser || !cpanelToken) {
     throw new Error('Conecta tu cPanel primero (URL, usuario y API Token).');
   }
-  return { cpanelUrl, cpanelUser, cpanelToken };
+  return { cpanelUrl, cpanelUser, cpanelToken, allowSelfSigned };
 }
 
 async function buildAdminDnsBundle(settings) {
@@ -153,6 +156,7 @@ router.post('/cpanel/connect', async (req, res) => {
     cpanelUrl: z.string().min(1),
     cpanelUser: z.string().min(1),
     cpanelToken: z.string().min(1),
+    allowSelfSigned: z.boolean().optional().default(false),
   });
   const parsed = schema.safeParse(req.body || {});
   if (!parsed.success) {
@@ -164,12 +168,18 @@ router.post('/cpanel/connect', async (req, res) => {
       cpanelUrl: url,
       cpanelUser: parsed.data.cpanelUser.trim(),
       cpanelToken: parsed.data.cpanelToken.trim(),
+      allowSelfSigned: Boolean(parsed.data.allowSelfSigned),
     };
     const [domains, emails] = await Promise.all([
       listCpanelDomains(creds),
       listCpanelEmails(creds),
     ]);
-    saveCpanelConfig({ url, user: creds.cpanelUser, token: creds.cpanelToken });
+    saveCpanelConfig({
+      url,
+      user: creds.cpanelUser,
+      token: creds.cpanelToken,
+      allowSelfSigned: creds.allowSelfSigned,
+    });
     res.json({
       ok: true,
       cpanel: publicCpanelStatus(),
@@ -380,10 +390,11 @@ router.post('/cpanel/sync-dns', async (req, res) => {
   }
   try {
     const creds = resolveCpanelCreds(req.body || {});
-    const bundle = await buildAdminDnsBundle(settings);
+    const targetDomain = extractDomain(req.body?.domain || settings.domain);
+    const bundle = await buildAdminDnsBundle({ ...settings, domain: targetDomain });
     const synced = await syncDnsToCpanel({
       ...creds,
-      domain: settings.domain,
+      domain: targetDomain,
       records: bundle.suggest.records,
     });
     res.json(synced);
