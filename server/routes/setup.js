@@ -240,7 +240,7 @@ router.post('/complete', async (req, res) => {
   res.cookie('admin_token', token, {
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    secure: Boolean(req.secure),
     maxAge: 7 * 24 * 60 * 60 * 1000,
   });
 

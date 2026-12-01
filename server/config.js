@@ -12,6 +12,7 @@ function resolvePublicUrl() {
   const raw = (
     process.env.PUBLIC_URL ||
     process.env.SERVICE_URL_API ||
+    process.env.SERVICE_FQDN_API_3000 ||
     process.env.SERVICE_FQDN_API ||
     process.env.COOLIFY_URL ||
     ''

@@ -36,8 +36,6 @@ services:
       - "${MAIL_PORT_25:-25}:25"
       - "${MAIL_PORT_587:-587}:587"
       - "${MAIL_PORT_465:-465}:465"
-    networks:
-      - dispatch
     restart: unless-stopped
     cap_add:
       - NET_ADMIN
@@ -52,14 +50,13 @@ services:
   # Crea/sincroniza el buzón SMTP y genera DKIM ANTES de levantar mail (idempotente).
   mail-init:
     image: ghcr.io/docker-mailserver/docker-mailserver:14.0
+    exclude_from_hc: true
     environment:
       MAIL_DOMAIN: ${MAIL_DOMAIN:-example.com}
       MAIL_USER: ${MAIL_USER:-noreply}
       MAIL_PASS: ${MAIL_PASS:-ChangeMeNow123!}
     volumes:
       - mail-config:/tmp/docker-mailserver
-    networks:
-      - dispatch
     restart: "no"
     entrypoint: ["/bin/bash", "-c"]
     command:
@@ -97,7 +94,9 @@ services:
       PORT: ${PORT:-3000}
       DATA_DIR: /app/data
       MAIL_CONFIG_DIR: /mail-config
-      PUBLIC_URL: ${PUBLIC_URL:-}
+      # Coolify detecta SERVICE_FQDN_API_3000 para exponer automáticamente el dominio en el puerto 3000
+      SERVICE_FQDN_API_3000: ${SERVICE_FQDN_API_3000:-}
+      PUBLIC_URL: ${PUBLIC_URL:-${SERVICE_FQDN_API_3000:-}}
       PUBLIC_IP: ${PUBLIC_IP:-}
       JWT_SECRET: ${JWT_SECRET:-}
       # Cableado automático para Coolify / mismo compose
@@ -117,10 +116,7 @@ services:
     volumes:
       - api-data:/app/data
       - mail-config:/mail-config:ro
-    networks:
-      - dispatch
     restart: unless-stopped
-    # En Coolify el proxy inverso enruta directamente al puerto expuesto sin colisiones en el host
     expose:
       - "${PORT:-3000}"
     healthcheck:
@@ -129,10 +125,6 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
-
-networks:
-  dispatch:
-    driver: bridge
 
 volumes:
   api-data:
