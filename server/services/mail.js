@@ -272,6 +272,9 @@ function suggestDnsRecords(domain, smtpHost, { publicIp = null, dkim = null } = 
     providerHint = dkimInfo?.found
       ? 'Coolify automático: la IP del servidor y la clave DKIM ya fueron extraídas. Solo copia estos registros en tu proveedor DNS (Cloudflare, Namecheap, etc.).'
       : 'Coolify / mismo servidor: la API usa el host interno "mail" por Docker. Publica los registros A, SPF, DMARC y DKIM en tu proveedor DNS.';
+  } else if (host === publicMailHost) {
+    providerHint =
+      'cPanel / correo de hosting: cPanel gestiona SPF, DKIM y PTR automáticamente desde "Email Deliverability". Solo comprueba que aparezcan en verde.';
   } else {
     providerHint =
       'Si usas el SMTP del propio VPS, configura OpenDKIM y apunta SPF al hostname público del servidor.';
@@ -686,6 +689,7 @@ async function checkDns(domain, { selector = 'mail', expectedIp = null, smtpHost
 function guessSmtpDefaults(provider) {
   const map = {
     custom: { host: '', port: 587, secure: false },
+    cpanel: { host: '', port: 465, secure: true },
     gmail: { host: 'smtp.gmail.com', port: 587, secure: false },
     outlook: { host: 'smtp.office365.com', port: 587, secure: false },
     sendgrid: { host: 'smtp.sendgrid.net', port: 587, secure: false },

@@ -13,11 +13,39 @@ const {
   verifySmtp,
   suggestDnsRecordsAsync,
   checkDns,
+  extractDomain,
 } = require('../services/mail');
+const {
+  testCpanelConnection,
+  syncDnsToCpanel,
+} = require('../services/cpanel');
 
 const router = express.Router();
 
 router.use(requireAdmin);
+
+async function buildAdminDnsBundle(settings) {
+  const suggest = await suggestDnsRecordsAsync(settings.domain, settings.smtp_host);
+  let check = null;
+  try {
+    check = await checkDns(settings.domain, {
+      selector: suggest.dkim?.selector || 'mail',
+      expectedIp: suggest.publicIp || null,
+      smtpHost: settings.smtp_host,
+    });
+    const spfItem = check?.deliverability?.items?.find((i) => i.id === 'spf' && i.suggestedValue);
+    const spfRow = suggest.records.find((r) => r.label === 'SPF');
+    if (spfItem && spfRow) {
+      spfRow.value = spfItem.suggestedValue;
+      if (check.spf?.found) {
+        spfRow.note = 'SPF combinado: mantiene tus emisores actuales y autoriza este servidor (edita el existente, no crees uno duplicado).';
+      }
+    }
+  } catch {
+    check = null;
+  }
+  return { suggest, check };
+}
 
 router.get('/overview', (req, res) => {
   const settings = getSettings();
@@ -76,27 +104,85 @@ router.get('/dns', async (_req, res) => {
   if (!settings) {
     return res.status(400).json({ error: 'Sin configuración' });
   }
-  const suggest = await suggestDnsRecordsAsync(settings.domain, settings.smtp_host);
-  let check = null;
-  try {
-    check = await checkDns(settings.domain, {
-      selector: suggest.dkim?.selector || 'mail',
-      expectedIp: suggest.publicIp || null,
-      smtpHost: settings.smtp_host,
-    });
-    // Si ya existía un SPF (ej. Migadu/Google), actualiza el valor sugerido en la tabla para no perderlo
-    const spfItem = check?.deliverability?.items?.find((i) => i.id === 'spf' && i.suggestedValue);
-    const spfRow = suggest.records.find((r) => r.label === 'SPF');
-    if (spfItem && spfRow) {
-      spfRow.value = spfItem.suggestedValue;
-      if (check.spf?.found) {
-        spfRow.note = 'SPF combinado: mantiene tus emisores actuales y autoriza este servidor (edita el existente, no crees uno duplicado).';
-      }
-    }
-  } catch {
-    check = null;
+  res.json(await buildAdminDnsBundle(settings));
+});
+
+router.post('/cpanel/test', async (req, res) => {
+  const settings = getSettings();
+  const schema = z.object({
+    cpanelUrl: z.string().min(1),
+    cpanelUser: z.string().min(1),
+    cpanelToken: z.string().min(1),
+    domain: z.string().optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Completa URL de cPanel, usuario y API Token' });
   }
-  res.json({ suggest, check });
+  const domain = extractDomain(parsed.data.domain || settings?.domain || '');
+  if (!domain) return res.status(400).json({ error: 'Dominio requerido' });
+  try {
+    const result = await testCpanelConnection({ ...parsed.data, domain });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post('/cpanel/sync-dns', async (req, res) => {
+  const settings = getSettings();
+  if (!settings) {
+    return res.status(400).json({ error: 'Sin configuración base' });
+  }
+  const schema = z.object({
+    cpanelUrl: z.string().min(1),
+    cpanelUser: z.string().min(1),
+    cpanelToken: z.string().min(1),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Completa URL de cPanel, usuario y API Token' });
+  }
+  try {
+    const bundle = await buildAdminDnsBundle(settings);
+    const synced = await syncDnsToCpanel({
+      ...parsed.data,
+      domain: settings.domain,
+      records: bundle.suggest.records,
+    });
+    res.json(synced);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post('/verify-smtp', async (req, res) => {
+  const current = getSettings();
+  const schema = z.object({
+    smtpHost: z.string().min(1),
+    smtpPort: z.coerce.number().int(),
+    smtpSecure: z.boolean().optional().default(false),
+    smtpUser: z.string().min(1),
+    smtpPass: z.string().optional(),
+    domain: z.string().optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Completa host, puerto y usuario SMTP' });
+  }
+  const smtpPass = parsed.data.smtpPass || current?.smtp_pass || '';
+  if (!smtpPass) {
+    return res.status(400).json({ error: 'Contraseña SMTP requerida' });
+  }
+  const result = await verifySmtp({
+    smtp_host: parsed.data.smtpHost.trim(),
+    smtp_port: parsed.data.smtpPort,
+    smtp_secure: parsed.data.smtpSecure ? 1 : 0,
+    smtp_user: parsed.data.smtpUser.trim(),
+    smtp_pass: smtpPass,
+    domain: extractDomain(parsed.data.domain || current?.domain || ''),
+  });
+  res.status(result.ok ? 200 : 400).json(result);
 });
 
 router.post('/settings', async (req, res) => {
@@ -106,7 +192,9 @@ router.post('/settings', async (req, res) => {
     smtpSecure: z.boolean().optional().default(false),
     smtpUser: z.string().min(1),
     smtpPass: z.string().optional(),
+    fromEmail: z.string().email().optional(),
     fromName: z.string().optional(),
+    domain: z.string().optional(),
     skipVerify: z.boolean().optional().default(false),
   });
 
@@ -121,15 +209,18 @@ router.post('/settings', async (req, res) => {
   }
 
   const smtpPass = parsed.data.smtpPass || current.smtp_pass;
+  const fromEmail = (parsed.data.fromEmail || current.from_email).trim().toLowerCase();
+  const domain = extractDomain(parsed.data.domain || fromEmail || current.domain) || current.domain;
+
   const next = {
     smtp_host: parsed.data.smtpHost.trim(),
     smtp_port: parsed.data.smtpPort,
     smtp_secure: parsed.data.smtpSecure ? 1 : 0,
     smtp_user: parsed.data.smtpUser.trim(),
     smtp_pass: smtpPass,
-    from_email: current.from_email,
+    from_email: fromEmail,
     from_name: parsed.data.fromName?.trim() || current.from_name,
-    domain: current.domain,
+    domain,
   };
 
   if (!parsed.data.skipVerify) {

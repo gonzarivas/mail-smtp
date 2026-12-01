@@ -1,0 +1,306 @@
+const { extractDomain } = require('./mail');
+
+function normalizeCpanelUrl(rawUrl) {
+  let u = String(rawUrl || '').trim().replace(/\/+$/, '');
+  if (!u) throw new Error('URL de cPanel requerida');
+  if (!/^https?:\/\//i.test(u)) u = `https://${u}`;
+  const parsed = new URL(u);
+  if (!parsed.port) parsed.port = '2083';
+  return `${parsed.protocol}//${parsed.host}`;
+}
+
+function decodeB64(val) {
+  if (!val) return '';
+  try {
+    return Buffer.from(String(val), 'base64').toString('utf8');
+  } catch {
+    return String(val);
+  }
+}
+
+function parseZoneRecord(raw) {
+  const dname = raw.dname_b64 ? decodeB64(raw.dname_b64) : (raw.dname || raw.name || '');
+  let dataArr = [];
+  if (Array.isArray(raw.data_b64)) {
+    dataArr = raw.data_b64.map(decodeB64);
+  } else if (Array.isArray(raw.data)) {
+    dataArr = raw.data.map(String);
+  } else if (raw.data) {
+    dataArr = [String(raw.data)];
+  }
+  return {
+    lineIndex: raw.line_index ?? raw.line ?? null,
+    type: String(raw.record_type || raw.type || '').toUpperCase(),
+    dname: dname.trim(),
+    ttl: Number(raw.ttl) || 14400,
+    data: dataArr,
+    text: dataArr.join(''),
+  };
+}
+
+async function callCpanelUapi({ cpanelUrl, cpanelUser, cpanelToken, moduleName, funcName, params = {}, method = 'GET' }) {
+  const base = normalizeCpanelUrl(cpanelUrl);
+  const authHeader = `cpanel ${String(cpanelUser || '').trim()}:${String(cpanelToken || '').trim()}`;
+  const endpoint = `${base}/execute/${moduleName}/${funcName}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+
+  try {
+    let url = endpoint;
+    const fetchOpts = {
+      method,
+      headers: {
+        Authorization: authHeader,
+        Accept: 'application/json',
+      },
+      signal: controller.signal,
+    };
+
+    if (method === 'GET') {
+      const qs = new URLSearchParams();
+      for (const [k, v] of Object.entries(params)) {
+        if (Array.isArray(v)) {
+          v.forEach((item) => qs.append(k, String(item)));
+        } else if (v !== undefined && v !== null) {
+          qs.append(k, String(v));
+        }
+      }
+      const query = qs.toString();
+      if (query) url = `${endpoint}?${query}`;
+    } else {
+      const form = new URLSearchParams();
+      for (const [k, v] of Object.entries(params)) {
+        if (Array.isArray(v)) {
+          v.forEach((item) => form.append(k, String(item)));
+        } else if (v !== undefined && v !== null) {
+          form.append(k, String(v));
+        }
+      }
+      fetchOpts.headers['Content-Type'] = 'application/x-www-form-urlencoded';
+      fetchOpts.body = form.toString();
+    }
+
+    const res = await fetch(url, fetchOpts);
+    const json = await res.json().catch(() => null);
+
+    if (!res.ok || !json) {
+      throw new Error(`cPanel respondió con HTTP ${res.status}. Revisa URL, puerto 2083, usuario y API Token.`);
+    }
+
+    const result = json.result || json;
+    if (Number(result.status) === 0 || (Array.isArray(result.errors) && result.errors.length)) {
+      const msg = (result.errors || []).join('; ') || 'Error al ejecutar operación en cPanel';
+      throw new Error(msg);
+    }
+
+    return result;
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      throw new Error('Tiempo de espera agotado al conectar con cPanel (puerto 2083).');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchCpanelZone({ cpanelUrl, cpanelUser, cpanelToken, domain }) {
+  const zone = extractDomain(domain);
+  if (!zone) throw new Error('Dominio inválido');
+
+  const result = await callCpanelUapi({
+    cpanelUrl,
+    cpanelUser,
+    cpanelToken,
+    moduleName: 'DNS',
+    funcName: 'parse_zone',
+    params: { zone },
+    method: 'GET',
+  });
+
+  const rawList = Array.isArray(result.data)
+    ? result.data
+    : Array.isArray(result.data?.record)
+      ? result.data.record
+      : [];
+
+  const records = rawList.map(parseZoneRecord);
+  const soa = records.find((r) => r.type === 'SOA');
+  const serial = soa?.data?.[2] ? String(soa.data[2]) : null;
+
+  return { zone, serial, records };
+}
+
+function toCpanelDname(recordName, zone) {
+  const n = String(recordName || '').trim().replace(/\.$/, '');
+  if (!n || n === '@' || n.toLowerCase() === zone.toLowerCase()) {
+    return `${zone}.`;
+  }
+  const suffix = `.${zone}`.toLowerCase();
+  if (n.toLowerCase().endsWith(suffix)) {
+    return `${n}.`;
+  }
+  return n;
+}
+
+function matchesDname(existingDname, recordName, zone) {
+  const norm = (s) => String(s || '').trim().toLowerCase().replace(/\.$/, '');
+  const e = norm(existingDname);
+  const target =
+    !recordName || recordName === '@' || norm(recordName) === zone.toLowerCase()
+      ? zone.toLowerCase()
+      : norm(recordName).endsWith(`.${zone.toLowerCase()}`)
+        ? norm(recordName)
+        : `${norm(recordName)}.${zone.toLowerCase()}`;
+  return e === target;
+}
+
+function splitTxtChunks(val) {
+  const str = String(val || '');
+  if (str.length <= 255) return [str];
+  const chunks = [];
+  for (let i = 0; i < str.length; i += 255) {
+    chunks.push(str.slice(i, i + 255));
+  }
+  return chunks;
+}
+
+async function testCpanelConnection({ cpanelUrl, cpanelUser, cpanelToken, domain }) {
+  const { zone, serial, records } = await fetchCpanelZone({
+    cpanelUrl,
+    cpanelUser,
+    cpanelToken,
+    domain,
+  });
+  return {
+    ok: true,
+    zone,
+    serial,
+    recordCount: records.length,
+    message: `Conectado a cPanel correctamente. Zona ${zone} encontrada (${records.length} registros).`,
+  };
+}
+
+/**
+ * Applies Dispatch's recommended A, SPF, DKIM and DMARC records to a cPanel DNS zone
+ * using DNS::parse_zone + DNS::mass_edit_zone (updates existing records safely without duplicating).
+ */
+async function syncDnsToCpanel({ cpanelUrl, cpanelUser, cpanelToken, domain, records }) {
+  const { zone, serial, records: existing } = await fetchCpanelZone({
+    cpanelUrl,
+    cpanelUser,
+    cpanelToken,
+    domain,
+  });
+
+  if (!serial) {
+    throw new Error(`No se encontró el registro SOA/serial para la zona ${zone} en cPanel.`);
+  }
+
+  const adds = [];
+  const edits = [];
+  const removes = [];
+  const summary = [];
+
+  for (const rec of records) {
+    // Skip MX (optional) and placeholder values
+    if (rec.type === 'MX') continue;
+    if (!rec.value || rec.value === 'IP_PUBLICA_DEL_VPS') continue;
+
+    const dname = toCpanelDname(rec.name, zone);
+    const data = rec.type === 'TXT' ? splitTxtChunks(rec.value) : [rec.value];
+    let match = null;
+
+    if (rec.type === 'A') {
+      match = existing.find((e) => e.type === 'A' && matchesDname(e.dname, rec.name, zone));
+    } else if (rec.type === 'TXT' && rec.label === 'SPF') {
+      const spfs = existing.filter(
+        (e) => e.type === 'TXT' && matchesDname(e.dname, '@', zone) && e.text.toLowerCase().startsWith('v=spf1')
+      );
+      match = spfs[0] || null;
+      // Clean duplicate SPF lines if any
+      for (const extra of spfs.slice(1)) {
+        if (extra.lineIndex !== null) removes.push(extra.lineIndex);
+      }
+    } else if (rec.type === 'TXT' && rec.label === 'DKIM') {
+      match = existing.find(
+        (e) => e.type === 'TXT' && matchesDname(e.dname, rec.name, zone) && e.text.toLowerCase().includes('dkim1')
+      );
+    } else if (rec.type === 'TXT' && rec.label === 'DMARC') {
+      match = existing.find(
+        (e) => e.type === 'TXT' && matchesDname(e.dname, '_dmarc', zone) && e.text.toLowerCase().startsWith('v=dmarc1')
+      );
+      // Remove misplaced DMARC at root (@) if present
+      const misplaced = existing.filter(
+        (e) => e.type === 'TXT' && matchesDname(e.dname, '@', zone) && e.text.toLowerCase().startsWith('v=dmarc1')
+      );
+      for (const bad of misplaced) {
+        if (bad.lineIndex !== null) {
+          removes.push(bad.lineIndex);
+          summary.push('Eliminado DMARC mal ubicado en @');
+        }
+      }
+    }
+
+    if (match && match.lineIndex !== null) {
+      edits.push(JSON.stringify({
+        line_index: match.lineIndex,
+        dname,
+        ttl: match.ttl || 14400,
+        record_type: rec.type,
+        data,
+      }));
+      summary.push(`Actualizado ${rec.label || rec.type} (${rec.name})`);
+    } else {
+      adds.push(JSON.stringify({
+        dname,
+        ttl: 14400,
+        record_type: rec.type,
+        data,
+      }));
+      summary.push(`Creado ${rec.label || rec.type} (${rec.name})`);
+    }
+  }
+
+  if (!adds.length && !edits.length && !removes.length) {
+    return {
+      ok: true,
+      zone,
+      added: 0,
+      edited: 0,
+      removed: 0,
+      summary: ['No hubo cambios pendientes para aplicar.'],
+    };
+  }
+
+  const params = { zone, serial };
+  if (adds.length) params.add = adds;
+  if (edits.length) params.edit = edits;
+  if (removes.length) params.remove = removes;
+
+  await callCpanelUapi({
+    cpanelUrl,
+    cpanelUser,
+    cpanelToken,
+    moduleName: 'DNS',
+    funcName: 'mass_edit_zone',
+    params,
+    method: 'POST',
+  });
+
+  return {
+    ok: true,
+    zone,
+    added: adds.length,
+    edited: edits.length,
+    removed: removes.length,
+    summary,
+  };
+}
+
+module.exports = {
+  normalizeCpanelUrl,
+  testCpanelConnection,
+  syncDnsToCpanel,
+};

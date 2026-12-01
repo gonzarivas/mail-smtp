@@ -21,6 +21,10 @@ const {
   extractDomain,
 } = require('../services/mail');
 const {
+  testCpanelConnection,
+  syncDnsToCpanel,
+} = require('../services/cpanel');
+const {
   generateApiKey,
   signAdminToken,
   requireAdmin,
@@ -94,6 +98,7 @@ router.get('/smtp-presets', (_req, res) => {
   res.json({
     presets: [
       { id: 'coolify', label: 'Coolify (SMTP interno · servicio mail)', ...coolify },
+      { id: 'cpanel', label: 'cPanel (correo de hosting · SSL 465)', ...guessSmtpDefaults('cpanel') },
       { id: 'custom', label: 'SMTP personalizado / otro servidor', ...guessSmtpDefaults('custom') },
       { id: 'gmail', label: 'Gmail / Google Workspace', ...guessSmtpDefaults('gmail') },
       { id: 'outlook', label: 'Outlook / Microsoft 365', ...guessSmtpDefaults('outlook') },
@@ -102,6 +107,56 @@ router.get('/smtp-presets', (_req, res) => {
       { id: 'ses', label: 'Amazon SES', ...guessSmtpDefaults('ses') },
     ],
   });
+});
+
+router.post('/cpanel/test', async (req, res) => {
+  if (isSetupComplete()) return res.status(409).json({ error: 'Usa el panel para gestionar cPanel' });
+  const schema = z.object({
+    cpanelUrl: z.string().min(1),
+    cpanelUser: z.string().min(1),
+    cpanelToken: z.string().min(1),
+    domain: z.string().min(1),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: 'Completa URL, usuario, API Token y dominio' });
+  try {
+    const result = await testCpanelConnection(parsed.data);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post('/cpanel/sync-dns', async (req, res) => {
+  if (isSetupComplete()) return res.status(409).json({ error: 'Usa el panel para gestionar cPanel' });
+  const schema = z.object({
+    cpanelUrl: z.string().min(1),
+    cpanelUser: z.string().min(1),
+    cpanelToken: z.string().min(1),
+    domain: z.string().min(1),
+    smtpHost: z.string().optional().default('mail'),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: 'Completa URL, usuario, API Token y dominio' });
+  try {
+    const suggest = await suggestDnsRecordsAsync(parsed.data.domain, parsed.data.smtpHost);
+    const check = await checkDns(parsed.data.domain, {
+      selector: suggest.dkim?.selector || 'mail',
+      expectedIp: suggest.publicIp || null,
+      smtpHost: parsed.data.smtpHost,
+    });
+    const spfItem = check?.deliverability?.items?.find((i) => i.id === 'spf' && i.suggestedValue);
+    const spfRow = suggest.records.find((r) => r.label === 'SPF');
+    if (spfItem && spfRow) spfRow.value = spfItem.suggestedValue;
+
+    const synced = await syncDnsToCpanel({
+      ...parsed.data,
+      records: suggest.records,
+    });
+    res.json(synced);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
 });
 
 router.post('/dns-suggest', async (req, res) => {
