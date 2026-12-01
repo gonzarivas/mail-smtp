@@ -1,0 +1,142 @@
+# Stack automático para Coolify: API + SMTP interno en la misma red Docker.
+# El host SMTP interno es siempre "mail" (nombre del servicio).
+# La API lee automáticamente la clave DKIM pública desde el volumen mail-config.
+
+services:
+  mail:
+    image: ghcr.io/docker-mailserver/docker-mailserver:14.0
+    hostname: mail
+    domainname: ${MAIL_DOMAIN:-example.com}
+    depends_on:
+      mail-init:
+        condition: service_completed_successfully
+    environment:
+      OVERRIDE_HOSTNAME: mail.${MAIL_DOMAIN:-example.com}
+      POSTMASTER_ADDRESS: postmaster@${MAIL_DOMAIN:-example.com}
+      ENABLE_OPENDKIM: 1
+      ENABLE_OPENDMARC: 1
+      ENABLE_FAIL2BAN: 0
+      ENABLE_CLAMAV: 0
+      ENABLE_RSPAMD: 0
+      ENABLE_SPAMASSASSIN: 0
+      ONE_DIR: 1
+      # Permite que otros contenedores de la misma red envíen sin problemas de NAT
+      PERMIT_DOCKER: network
+      SPOOF_PROTECTION: 0
+      SSL_TYPE: ${MAIL_SSL_TYPE:-}
+      DMS_DEBUG: 0
+    volumes:
+      - mail-data:/var/mail
+      - mail-state:/var/mail-state
+      - mail-logs:/var/log/mail
+      - mail-config:/tmp/docker-mailserver
+    # Puertos SMTP en el host (necesarios si recibes correo externo).
+    # Para que Dispatch envíe por red interna, la API usa mail:587 directamente.
+    ports:
+      - "${MAIL_PORT_25:-25}:25"
+      - "${MAIL_PORT_587:-587}:587"
+      - "${MAIL_PORT_465:-465}:465"
+    networks:
+      - dispatch
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    stop_grace_period: 1m
+    healthcheck:
+      test: ["CMD-SHELL", "ss -lnt | grep -q ':25' || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  # Crea/sincroniza el buzón SMTP y genera DKIM ANTES de levantar mail (idempotente).
+  mail-init:
+    image: ghcr.io/docker-mailserver/docker-mailserver:14.0
+    environment:
+      MAIL_DOMAIN: ${MAIL_DOMAIN:-example.com}
+      MAIL_USER: ${MAIL_USER:-noreply}
+      MAIL_PASS: ${MAIL_PASS:-ChangeMeNow123!}
+    volumes:
+      - mail-config:/tmp/docker-mailserver
+    networks:
+      - dispatch
+    restart: "no"
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        EMAIL="$${MAIL_USER}@$${MAIL_DOMAIN}"
+        mkdir -p /tmp/docker-mailserver
+        if grep -q "^$${EMAIL}|" /tmp/docker-mailserver/postfix-accounts.cf 2>/dev/null; then
+          echo "Syncing existing mailbox password: $${EMAIL}"
+          setup email update "$${EMAIL}" "$${MAIL_PASS}" || true
+        else
+          echo "Creating mailbox: $${EMAIL}"
+          setup email add "$${EMAIL}" "$${MAIL_PASS}"
+        fi
+        DKIM_TXT="/tmp/docker-mailserver/opendkim/keys/$${MAIL_DOMAIN}/mail.txt"
+        if [ ! -f "$${DKIM_TXT}" ]; then
+          echo "Generating DKIM keys for $${MAIL_DOMAIN}..."
+          setup config dkim domain "$${MAIL_DOMAIN}" || setup config dkim || true
+        else
+          echo "DKIM key already exists for $${MAIL_DOMAIN}"
+        fi
+        # Permite que la API (usuario node, solo lectura) lea el TXT público de DKIM sin exponer la clave privada
+        chmod 755 /tmp/docker-mailserver/opendkim /tmp/docker-mailserver/opendkim/keys "/tmp/docker-mailserver/opendkim/keys/$${MAIL_DOMAIN}" 2>/dev/null || true
+        chmod 644 "/tmp/docker-mailserver/opendkim/keys/$${MAIL_DOMAIN}"/*.txt 2>/dev/null || true
+        echo "Mail init done"
+
+  api:
+    build: .
+    depends_on:
+      mail-init:
+        condition: service_completed_successfully
+      mail:
+        condition: service_started
+    environment:
+      PORT: ${PORT:-3000}
+      DATA_DIR: /app/data
+      MAIL_CONFIG_DIR: /mail-config
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      PUBLIC_IP: ${PUBLIC_IP:-}
+      JWT_SECRET: ${JWT_SECRET:-}
+      # Cableado automático para Coolify / mismo compose
+      DEPLOY_MODE: coolify
+      SMTP_HOST: mail
+      SMTP_PORT: "587"
+      SMTP_SECURE: "false"
+      SMTP_USER: ${MAIL_USER:-noreply}@${MAIL_DOMAIN:-example.com}
+      SMTP_PASS: ${MAIL_PASS:-ChangeMeNow123!}
+      MAIL_DOMAIN: ${MAIL_DOMAIN:-example.com}
+      FROM_LOCAL_PART: ${FROM_LOCAL_PART:-${MAIL_USER:-noreply}}
+      FROM_NAME: ${FROM_NAME:-Dispatch}
+      # Opcional: si defines ADMIN_EMAIL y ADMIN_PASSWORD, la API se autoconfigura al arrancar (zero-touch)
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      AUTO_SETUP: ${AUTO_SETUP:-true}
+    volumes:
+      - api-data:/app/data
+      - mail-config:/mail-config:ro
+    networks:
+      - dispatch
+    restart: unless-stopped
+    # En Coolify el proxy inverso enruta directamente al puerto expuesto sin colisiones en el host
+    expose:
+      - "${PORT:-3000}"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:$${PORT:-3000}/api/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+networks:
+  dispatch:
+    driver: bridge
+
+volumes:
+  api-data:
+  mail-data:
+  mail-state:
+  mail-logs:
+  mail-config:

@@ -1,0 +1,2518 @@
+const state = {
+  setupComplete: false,
+  token: localStorage.getItem('admin_token') || '',
+  admin: null,
+  overview: null,
+  apiKeyOnce: localStorage.getItem('api_key_once') || '',
+  wizard: {
+    step: 1,
+    path: 'coolify', // coolify | provider
+    provider: 'coolify',
+    smtpHost: 'mail',
+    smtpPort: 587,
+    smtpSecure: false,
+    smtpUser: '',
+    smtpPass: '',
+    useEnvPass: true,
+    domain: '',
+    fromLocalPart: 'noreply',
+    fromName: 'Dispatch',
+    adminEmail: '',
+    adminPassword: '',
+    skipVerify: false,
+    dnsSuggest: null,
+    dnsCheck: null,
+    verified: false,
+    verifyError: '',
+    deploy: null,
+    expressMode: false,
+    preflight: null,
+    preflightLoading: false,
+  },
+  dashTab: 'api',
+  lang: 'curl',
+  dnsBundle: null,
+  logs: [],
+  logsFilter: 'all', // all | sent | error
+  logsQuery: '',
+  testResult: null,
+  confirmRevokeId: null,
+  keyNameDraft: '',
+};
+
+const app = document.getElementById('app');
+
+/* ============================================================================
+   ICONS (Lucide-style crisp inline SVGs)
+   ============================================================================ */
+const ICONS = {
+  send: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>`,
+  server: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>`,
+  cloud: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>`,
+  mail: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>`,
+  globe: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>`,
+  key: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg>`,
+  code: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`,
+  list: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/></svg>`,
+  sliders: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>`,
+  shield: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>`,
+  check: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+  checkCircle: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>`,
+  alert: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>`,
+  info: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>`,
+  copy: `<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`,
+  refresh: `<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>`,
+  logout: `<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>`,
+  eye: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>`,
+  eyeOff: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>`,
+  arrowRight: `<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>`,
+  arrowLeft: `<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>`,
+  plus: `<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>`,
+  search: `<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`,
+  x: `<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`,
+  plug: `<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>`,
+};
+
+const EXTERNAL_PROVIDERS = [
+  { id: 'custom', name: 'Personalizado', host: 'smtp.tudominio.com' },
+  { id: 'gmail', name: 'Gmail / Workspace', host: 'smtp.gmail.com' },
+  { id: 'outlook', name: 'Outlook / M365', host: 'smtp.office365.com' },
+  { id: 'sendgrid', name: 'SendGrid', host: 'smtp.sendgrid.net' },
+  { id: 'mailgun', name: 'Mailgun', host: 'smtp.mailgun.org' },
+  { id: 'ses', name: 'Amazon SES', host: 'email-smtp.*.amazonaws.com' },
+];
+
+const LANG_LABELS = {
+  curl: 'cURL',
+  javascript: 'JavaScript',
+  react: 'React / Next.js',
+  node: 'Node.js',
+  python: 'Python',
+  php: 'PHP',
+  csharp: 'C#',
+};
+
+/* ============================================================================
+   UTILITIES
+   ============================================================================ */
+function toast(message, type = 'success') {
+  let el = document.querySelector('.toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'toast';
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-live', 'polite');
+    document.body.appendChild(el);
+  }
+  const icon = type === 'error' ? ICONS.alert : type === 'info' ? ICONS.info : ICONS.checkCircle;
+  el.className = `toast ${type} show`;
+  el.innerHTML = `<span class="toast-ico">${icon}</span><span class="toast-msg">${esc(message)}</span>`;
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove('show'), 3800);
+}
+
+async function copyToClipboard(text, btn, successMsg = 'Copiado al portapapeles') {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    if (btn) {
+      const prev = btn.innerHTML;
+      btn.classList.add('copied');
+      btn.innerHTML = btn.classList.contains('icon-btn')
+        ? ICONS.check
+        : `${ICONS.check} Copiado`;
+      clearTimeout(btn._copyTimer);
+      btn._copyTimer = setTimeout(() => {
+        btn.classList.remove('copied');
+        btn.innerHTML = prev;
+      }, 1800);
+    }
+    toast(successMsg, 'success');
+  } catch {
+    toast('No se pudo copiar automáticamente', 'error');
+  }
+}
+
+function setBtnLoading(btn, loading, label) {
+  if (!btn) return;
+  if (loading) {
+    btn.dataset.prevHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span> ${esc(label || 'Procesando…')}`;
+  } else {
+    btn.disabled = false;
+    if (btn.dataset.prevHtml) {
+      btn.innerHTML = btn.dataset.prevHtml;
+      delete btn.dataset.prevHtml;
+    }
+  }
+}
+
+async function api(path, options = {}) {
+  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+  if (state.token) headers.Authorization = `Bearer ${state.token}`;
+  const res = await fetch(path, { ...options, headers, credentials: 'include' });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || `Error ${res.status}`);
+    err.data = data;
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+function esc(str) {
+  return String(str ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function formatDate(val) {
+  if (!val) return '—';
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return String(val);
+  return new Intl.DateTimeFormat('es', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(d);
+}
+
+function passwordScore(pw) {
+  if (!pw) return { level: 0, label: 'Mínimo 8 caracteres' };
+  let score = 0;
+  if (pw.length >= 8) score += 1;
+  if (pw.length >= 12) score += 1;
+  if (/[A-Z]/.test(pw) && /[a-z]/.test(pw)) score += 1;
+  if (/[0-9]/.test(pw) || /[^A-Za-z0-9]/.test(pw)) score += 1;
+  const level = pw.length < 8 ? 1 : Math.min(4, Math.max(2, score));
+  const labels = {
+    1: 'Demasiado corta (mín. 8)',
+    2: 'Aceptable',
+    3: 'Buena',
+    4: 'Segura',
+  };
+  return { level, label: labels[level] };
+}
+
+function publicBase() {
+  return state.overview?.publicUrl || window.location.origin;
+}
+
+function cleanDomain(raw) {
+  return (raw || '').trim().replace(/^https?:\/\//, '').replace(/\/.*/, '').toLowerCase();
+}
+
+function fromEmailPreview() {
+  const w = state.wizard;
+  const domain = cleanDomain(w.domain);
+  if (!domain || !w.fromLocalPart) return `${w.fromLocalPart || 'noreply'}@${domain || 'tudominio.com'}`;
+  return `${w.fromLocalPart.trim()}@${domain}`;
+}
+
+function renderBrand(subtitle = 'SMTP Mail API') {
+  return `
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">${ICONS.send}</div>
+      <div class="brand-text">
+        <strong>Dispatch</strong>
+        <span>${esc(subtitle)}</span>
+      </div>
+    </div>
+  `;
+}
+
+function bindPasswordToggles(root = app) {
+  root.querySelectorAll('[data-toggle-pw]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const input = document.getElementById(btn.dataset.togglePw);
+      if (!input) return;
+      const showing = input.type === 'text';
+      input.type = showing ? 'password' : 'text';
+      btn.innerHTML = showing ? ICONS.eye : ICONS.eyeOff;
+      btn.setAttribute('aria-label', showing ? 'Mostrar contraseña' : 'Ocultar contraseña');
+    });
+  });
+}
+
+/* ============================================================================
+   CODE EXAMPLES & LIGHTWEIGHT SAFE SYNTAX HIGHLIGHTER
+   ============================================================================ */
+function codeExamples() {
+  const base = publicBase();
+  const key = state.apiKeyOnce || 'sm_TU_API_KEY';
+  const from = state.overview?.settings?.fromEmail || fromEmailPreview();
+
+  return {
+    curl: `curl -X POST "${base}/api/mail/send" \\
+  -H "Content-Type: application/json" \\
+  -H "X-API-Key: ${key}" \\
+  -d '{
+    "to": "destino@ejemplo.com",
+    "subject": "Hola desde Dispatch",
+    "html": "<h1>Funciona</h1><p>Enviado con SMTP Mail API.</p>",
+    "text": "Funciona. Enviado con SMTP Mail API."
+  }'`,
+
+    javascript: `const response = await fetch("${base}/api/mail/send", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    "X-API-Key": "${key}"
+  },
+  body: JSON.stringify({
+    to: "destino@ejemplo.com",
+    subject: "Hola desde Dispatch",
+    html: "<h1>Funciona</h1><p>Enviado con SMTP Mail API.</p>",
+    text: "Funciona. Enviado con SMTP Mail API."
+  })
+});
+
+const data = await response.json();
+console.log(data);`,
+
+    react: `// Ejemplo en React / Next.js (Route Handler o Server Action)
+export async function sendWelcomeEmail(to) {
+  const res = await fetch("${base}/api/mail/send", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-API-Key": process.env.DISPATCH_API_KEY
+    },
+    body: JSON.stringify({
+      to,
+      subject: "Bienvenido",
+      html: "<p>Hola, te escribe ${from}.</p>",
+      text: "Hola, te escribe ${from}."
+    })
+  });
+
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.error || "No se pudo enviar");
+  }
+  return res.json();
+}`,
+
+    node: `// Node.js 18+ (fetch nativo)
+const res = await fetch("${base}/api/mail/send", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    "X-API-Key": process.env.DISPATCH_API_KEY
+  },
+  body: JSON.stringify({
+    to: "destino@ejemplo.com",
+    subject: "Hola desde Node",
+    text: "Correo enviado vía Dispatch API",
+    html: "<p>Correo enviado vía <strong>Dispatch API</strong></p>"
+  })
+});
+
+console.log(await res.json());`,
+
+    python: `import requests
+
+url = "${base}/api/mail/send"
+headers = {
+    "Content-Type": "application/json",
+    "X-API-Key": "${key}"
+}
+payload = {
+    "to": "destino@ejemplo.com",
+    "subject": "Hola desde Dispatch",
+    "html": "<h1>Funciona</h1><p>Enviado con SMTP Mail API.</p>",
+    "text": "Funciona. Enviado con SMTP Mail API."
+}
+
+r = requests.post(url, json=payload, headers=headers)
+print(r.status_code, r.json())`,
+
+    php: `<?php
+$payload = json_encode([
+  "to" => "destino@ejemplo.com",
+  "subject" => "Hola desde Dispatch",
+  "html" => "<h1>Funciona</h1><p>Enviado con SMTP Mail API.</p>",
+  "text" => "Funciona. Enviado con SMTP Mail API."
+]);
+
+$ch = curl_init("${base}/api/mail/send");
+curl_setopt_array($ch, [
+  CURLOPT_POST => true,
+  CURLOPT_HTTPHEADER => [
+    "Content-Type: application/json",
+    "X-API-Key: ${key}"
+  ],
+  CURLOPT_POSTFIELDS => $payload,
+  CURLOPT_RETURNTRANSFER => true
+]);
+$response = curl_exec($ch);
+curl_close($ch);
+echo $response;`,
+
+    csharp: `using System.Text;
+using System.Text.Json;
+
+var client = new HttpClient();
+client.DefaultRequestHeaders.Add("X-API-Key", "${key}");
+
+var payload = new {
+  to = "destino@ejemplo.com",
+  subject = "Hola desde Dispatch",
+  html = "<h1>Funciona</h1><p>Enviado con SMTP Mail API.</p>",
+  text = "Funciona. Enviado con SMTP Mail API."
+};
+
+var json = JsonSerializer.Serialize(payload);
+var content = new StringContent(json, Encoding.UTF8, "application/json");
+var response = await client.PostAsync("${base}/api/mail/send", content);
+Console.WriteLine(await response.Content.ReadAsStringAsync());`,
+  };
+}
+
+function highlightCode(raw) {
+  const tokenRegex = /(\/\/[^\n]*)|("(?:\\.|[^"\\])*")|(\b(?:const|await|async|export|function|return|if|throw|new|import|from|using|var|echo|print)\b)|(\s-[A-Za-z]\b)/g;
+  let out = '';
+  let lastIndex = 0;
+  let m;
+  while ((m = tokenRegex.exec(raw)) !== null) {
+    if (m.index > lastIndex) {
+      out += esc(raw.slice(lastIndex, m.index));
+    }
+    const [full, comment, str, kw, flag] = m;
+    if (comment) out += `<span class="tok-com">${esc(comment)}</span>`;
+    else if (str) out += `<span class="tok-str">${esc(str)}</span>`;
+    else if (kw) out += `<span class="tok-kw">${esc(kw)}</span>`;
+    else if (flag) out += `<span class="tok-flag">${esc(flag)}</span>`;
+    else out += esc(full);
+    lastIndex = tokenRegex.lastIndex;
+  }
+  if (lastIndex < raw.length) {
+    out += esc(raw.slice(lastIndex));
+  }
+  return out;
+}
+
+/* ============================================================================
+   DEPLOY DEFAULTS
+   ============================================================================ */
+function applyDeployDefaults(deploy) {
+  if (!deploy) return;
+  state.wizard.deploy = deploy;
+  if (deploy.coolify || deploy.deployMode === 'coolify') {
+    state.wizard.path = 'coolify';
+    state.wizard.provider = 'coolify';
+  }
+  if (deploy.smtpHost) state.wizard.smtpHost = deploy.smtpHost;
+  if (deploy.smtpPort) state.wizard.smtpPort = deploy.smtpPort;
+  state.wizard.smtpSecure = Boolean(deploy.smtpSecure);
+  if (deploy.smtpUser) state.wizard.smtpUser = deploy.smtpUser;
+  if (deploy.domain) state.wizard.domain = deploy.domain;
+  if (deploy.fromLocalPart) state.wizard.fromLocalPart = deploy.fromLocalPart;
+  if (deploy.fromName) state.wizard.fromName = deploy.fromName;
+  state.wizard.useEnvPass = Boolean(deploy.hasSmtpPass);
+  state.wizard.expressMode = Boolean(deploy.readyForExpress);
+}
+
+/* ============================================================================
+   SHARED DNS RENDER HELPERS (Wizard + Portal)
+   ============================================================================ */
+function formatDnsZoneText(suggest) {
+  if (!suggest?.records?.length) return '';
+  return suggest.records
+    .map((r) => {
+      const val = r.type === 'TXT' ? `"${r.value}"` : r.value;
+      return `${r.name}\tIN\t${r.type}\t${val}`;
+    })
+    .join('\n');
+}
+
+function renderDnsStatusCards(check) {
+  if (!check) return '';
+  const aCard = check.a || { ok: false, records: [] };
+  const spfCard = check.spf || { ok: false, records: [] };
+  const dkimCard = check.dkim || { ok: false, records: [], selector: 'mail', localReady: false };
+  const dmarcCard = check.dmarc || { ok: false, records: [] };
+  const mxCard = check.mx || { ok: false, records: [] };
+
+  return `
+    <div class="dns-status-grid">
+      <div class="dns-stat-card ${aCard.ok ? 'ok' : ''}">
+        <div class="dns-stat-top">
+          <strong>A (mail)</strong>
+          <span class="badge ${aCard.ok ? 'badge-ok' : 'badge-warn'}">${aCard.ok ? 'Válido' : 'Pendiente'}</span>
+        </div>
+        <div class="dns-stat-detail">
+          ${aCard.records?.[0]
+            ? `Apunta a<code>${esc(aCard.records[0])}</code>`
+            : `Sin registro A para <code>mail.${esc(check.domain)}</code>`}
+        </div>
+      </div>
+
+      <div class="dns-stat-card ${spfCard.ok ? 'ok' : ''}">
+        <div class="dns-stat-top">
+          <strong>SPF</strong>
+          <span class="badge ${spfCard.ok ? 'badge-ok' : 'badge-warn'}">${spfCard.ok ? 'Válido' : 'Pendiente'}</span>
+        </div>
+        <div class="dns-stat-detail">
+          ${spfCard.records?.[0]
+            ? `Autorizado<code>${esc(spfCard.records[0])}</code>`
+            : 'Sin TXT <code>v=spf1</code> detectado.'}
+        </div>
+      </div>
+
+      <div class="dns-stat-card ${dkimCard.ok ? 'ok' : ''}">
+        <div class="dns-stat-top">
+          <strong>DKIM</strong>
+          <span class="badge ${dkimCard.ok ? 'badge-ok' : 'badge-warn'}">${dkimCard.ok ? 'Válido' : 'Pendiente'}</span>
+        </div>
+        <div class="dns-stat-detail">
+          ${dkimCard.records?.[0]
+            ? `Publicado en <code>${esc(dkimCard.selector)}._domainkey</code>`
+            : dkimCard.localReady
+              ? 'Clave generada lista para copiar abajo.'
+              : `Publica TXT en <code>${esc(dkimCard.selector)}._domainkey</code>`}
+        </div>
+      </div>
+
+      <div class="dns-stat-card ${dmarcCard.ok ? 'ok' : ''}">
+        <div class="dns-stat-top">
+          <strong>DMARC</strong>
+          <span class="badge ${dmarcCard.ok ? 'badge-ok' : 'badge-warn'}">${dmarcCard.ok ? 'Válido' : 'Pendiente'}</span>
+        </div>
+        <div class="dns-stat-detail">
+          ${dmarcCard.records?.[0]
+            ? `Política activa<code>${esc(dmarcCard.records[0])}</code>`
+            : 'Publica TXT en <code>_dmarc</code>.'}
+        </div>
+      </div>
+    </div>
+
+    <div class="dns-mx-bar">
+      <span><strong>MX</strong> (solo necesario si también recibes correo entrante)</span>
+      <span class="badge ${mxCard.ok ? 'badge-ok' : 'badge-neutral'}">${mxCard.ok ? `Detectado · ${esc(mxCard.records?.[0] || 'OK')}` : 'Opcional'}</span>
+    </div>
+  `;
+}
+
+function renderDnsRecordsTable(suggest, { compact = false } = {}) {
+  if (!suggest?.records?.length) return '';
+  return `
+    <div class="card mb-2">
+      <div class="card-header">
+        <div>
+          <h2>Registros DNS ${suggest.dkim?.found ? '<span class="auto-pill">DKIM auto-detectado</span>' : ''}</h2>
+          <p>Copia cada registro en tu proveedor DNS (Cloudflare, Namecheap, Route53, etc.).</p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="copy-zone">${ICONS.copy} Copiar todos</button>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Tipo</th>
+              <th>Nombre</th>
+              <th>Valor</th>
+              ${compact ? '' : '<th>Propósito</th>'}
+            </tr>
+          </thead>
+          <tbody>
+            ${suggest.records.map((r) => `
+              <tr>
+                <td>
+                  <div class="record-type-stack">
+                    <span class="record-type-badge">${esc(r.type)}</span>
+                    ${r.label ? `<span class="record-sublabel">${esc(r.label)}</span>` : ''}
+                  </div>
+                </td>
+                <td>
+                  <div class="copy-cell">
+                    <code title="${esc(r.name)}">${esc(r.name)}</code>
+                    <button type="button" class="icon-btn" data-copy-text="${esc(r.name)}" title="Copiar nombre">${ICONS.copy}</button>
+                  </div>
+                </td>
+                <td>
+                  <div class="copy-cell">
+                    <code title="${esc(r.value)}">${esc(r.value)}</code>
+                    <button type="button" class="icon-btn" data-copy-text="${esc(r.value)}" title="Copiar valor">${ICONS.copy}</button>
+                    ${r.autoDetected ? '<span class="auto-pill">Auto</span>' : ''}
+                  </div>
+                </td>
+                ${compact ? '' : `<td>${esc(r.note || '—')}</td>`}
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+async function runPreflight() {
+  if (state.wizard.preflightLoading) return;
+  state.wizard.preflightLoading = true;
+  renderWizard();
+  try {
+    const pf = await api('/api/setup/preflight');
+    state.wizard.preflight = pf;
+    if (pf.smtp?.ok) {
+      state.wizard.verified = true;
+      state.wizard.verifyError = '';
+      state.wizard.skipVerify = false;
+    } else if (pf.smtp && !pf.smtp.skipped) {
+      state.wizard.verified = false;
+      state.wizard.verifyError = pf.smtp.message || '';
+    }
+    if (pf.dns) {
+      state.wizard.dnsCheck = pf.dns;
+    }
+  } catch {
+    // non-fatal preflight failure
+  } finally {
+    state.wizard.preflightLoading = false;
+    if (!state.setupComplete) renderWizard();
+  }
+}
+
+/* ============================================================================
+   LOGIN VIEW
+   ============================================================================ */
+function renderLogin() {
+  app.innerHTML = `
+    <div class="auth-shell fade-in">
+      <div class="auth-card">
+        <div class="auth-header">
+          ${renderBrand('Portal de administración')}
+          <h1>Iniciar sesión</h1>
+          <p>Accede con tu cuenta de administrador de Dispatch.</p>
+        </div>
+        <form id="login-form">
+          <div class="field">
+            <label for="login-email">Correo electrónico</label>
+            <input id="login-email" name="email" type="email" required autocomplete="username" placeholder="admin@tudominio.com" />
+          </div>
+          <div class="field">
+            <label for="login-password">Contraseña</label>
+            <div class="input-wrap">
+              <input id="login-password" name="password" type="password" required autocomplete="current-password" placeholder="••••••••" />
+              <button type="button" class="input-eye" data-toggle-pw="login-password" aria-label="Mostrar contraseña">${ICONS.eye}</button>
+            </div>
+          </div>
+          <button id="login-submit" class="btn btn-primary btn-lg btn-block mt-2" type="submit">
+            Entrar al panel ${ICONS.arrowRight}
+          </button>
+        </form>
+      </div>
+      <div class="auth-footer">Dispatch · Servicio SMTP &amp; Mail API</div>
+    </div>
+  `;
+
+  bindPasswordToggles();
+
+  const form = document.getElementById('login-form');
+  const btn = document.getElementById('login-submit');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    setBtnLoading(btn, true, 'Verificando…');
+    try {
+      const data = await api('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: fd.get('email'),
+          password: fd.get('password'),
+        }),
+      });
+      state.token = data.token;
+      localStorage.setItem('admin_token', data.token);
+      state.admin = data.admin;
+      await loadDashboard();
+    } catch (err) {
+      setBtnLoading(btn, false);
+      toast(err.message, 'error');
+    }
+  });
+}
+
+/* ============================================================================
+   SETUP WIZARD
+   ============================================================================ */
+function renderWizardStepper() {
+  const labels = ['Inicio', 'SMTP', 'Dominio', 'Remitente', 'Admin', 'Listo'];
+  const current = state.wizard.step;
+  return `
+    <div class="stepper-card">
+      <nav class="stepper" aria-label="Progreso de configuración">
+        ${labels.map((label, idx) => {
+          const n = idx + 1;
+          const isDone = n < current;
+          const isActive = n === current;
+          const clickable = isDone && current < 6;
+          return `
+            <button
+              type="button"
+              class="step-item ${isActive ? 'active' : isDone ? 'done' : ''} ${clickable ? 'clickable' : ''}"
+              ${clickable ? `data-goto-step="${n}"` : 'disabled'}
+              aria-current="${isActive ? 'step' : 'false'}"
+            >
+              <span class="step-dot">${isDone ? ICONS.check : n}</span>
+              <span class="step-label">${label}</span>
+            </button>
+          `;
+        }).join('')}
+      </nav>
+    </div>
+  `;
+}
+
+function wizardFooter(leftHtml, rightHtml) {
+  return `
+    <div class="wizard-footer">
+      <div>${leftHtml || ''}</div>
+      <div class="actions">${rightHtml || ''}</div>
+    </div>
+  `;
+}
+
+function renderWizard() {
+  const w = state.wizard;
+  const deploy = w.deploy || {};
+  let body = '';
+  let footer = '';
+
+  /* --- EXPRESS MODE (Coolify 1-Click Activation) --- */
+  if (w.expressMode && w.step < 6) {
+    const pf = w.preflight;
+    const loading = w.preflightLoading;
+    const pwInfo = passwordScore(w.adminPassword);
+
+    const smtpBadge = loading
+      ? `<span class="badge badge-info"><span class="btn-spinner" style="width:10px;height:10px;border-width:1.5px"></span> Probando…</span>`
+      : pf?.smtp?.ok
+        ? `<span class="badge badge-ok"><span class="badge-dot"></span>Conectado</span>`
+        : `<span class="badge badge-warn">Iniciando / revisar</span>`;
+
+    const dkimBadge = loading
+      ? `<span class="badge badge-neutral">Leyendo…</span>`
+      : pf?.dkim?.found
+        ? `<span class="badge badge-ok"><span class="badge-dot"></span>Auto-extraída</span>`
+        : `<span class="badge badge-neutral">Pendiente</span>`;
+
+    const ipValue = loading
+      ? 'Detectando…'
+      : (pf?.publicIp || 'Se detectará en DNS');
+
+    body = `
+      <div class="wizard-body">
+        <div class="step-header">
+          <div class="step-kicker">Coolify · Activación automática</div>
+          <h1>Todo listo para activar Dispatch</h1>
+          <p>Detectamos tu despliegue en Coolify y precargamos el servidor SMTP interno, tu dominio y el remitente. Solo crea tu cuenta de administrador para entrar.</p>
+        </div>
+
+        <div class="preflight-card">
+          <div class="preflight-head">
+            <div class="preflight-head-title">
+              ${ICONS.server}
+              <span>Entorno detectado automáticamente</span>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="retry-preflight" ${loading ? 'disabled' : ''}>
+              ${ICONS.refresh} Reprobar
+            </button>
+          </div>
+          <div class="preflight-grid">
+            <div class="preflight-item">
+              <div class="preflight-item-left">
+                <div class="preflight-item-label">SMTP interno</div>
+                <div class="preflight-item-val">${esc(w.smtpHost)}:${esc(w.smtpPort)}</div>
+              </div>
+              ${smtpBadge}
+            </div>
+            <div class="preflight-item">
+              <div class="preflight-item-left">
+                <div class="preflight-item-label">Remitente</div>
+                <div class="preflight-item-val" title="${esc(fromEmailPreview())}">${esc(fromEmailPreview())}</div>
+              </div>
+              <span class="badge badge-ok"><span class="badge-dot"></span>Listo</span>
+            </div>
+            <div class="preflight-item">
+              <div class="preflight-item-left">
+                <div class="preflight-item-label">Clave DKIM</div>
+                <div class="preflight-item-val">${esc(pf?.dkim?.name || 'mail._domainkey')}</div>
+              </div>
+              ${dkimBadge}
+            </div>
+            <div class="preflight-item">
+              <div class="preflight-item-left">
+                <div class="preflight-item-label">IP pública VPS</div>
+                <div class="preflight-item-val">${esc(ipValue)}</div>
+              </div>
+              <span class="badge ${pf?.publicIp ? 'badge-ok' : 'badge-neutral'}">${pf?.publicIp ? 'Detectada' : 'DNS'}</span>
+            </div>
+          </div>
+        </div>
+
+        ${deploy.isDefaultPass ? `
+          <div class="callout amber mb-2">
+            <div class="callout-ico">${ICONS.alert}</div>
+            <div class="callout-body">
+              <h3>Recomendación de seguridad</h3>
+              <p>Detectamos la contraseña por defecto en <code>MAIL_PASS</code>. Te recomendamos cambiarla en las variables de Coolify y redesplegar.</p>
+            </div>
+          </div>
+        ` : ''}
+
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="adminEmail">Correo administrador</label>
+            <input id="adminEmail" type="email" value="${esc(w.adminEmail)}" autocomplete="username" placeholder="admin@${esc(w.domain || 'tudominio.com')}" />
+          </div>
+          <div class="field">
+            <label for="adminPassword">Contraseña del panel</label>
+            <div class="input-wrap">
+              <input id="adminPassword" type="password" value="${esc(w.adminPassword)}" autocomplete="new-password" placeholder="Mínimo 8 caracteres" />
+              <button type="button" class="input-eye" data-toggle-pw="adminPassword" aria-label="Mostrar contraseña">${ICONS.eye}</button>
+            </div>
+            <div class="pw-meter" id="pw-meter" data-level="${pwInfo.level}">
+              <div class="pw-bars"><span></span><span></span><span></span><span></span></div>
+              <span class="pw-label" id="pw-label">${esc(pwInfo.label)}</span>
+            </div>
+          </div>
+        </div>
+
+        ${pf?.smtp && !pf.smtp.ok && !pf.smtp.skipped ? `
+          <div class="toggle-list mt-2">
+            <label class="toggle-row" for="skipVerify">
+              <span class="toggle-info">
+                <strong>Activar aunque el contenedor <code>mail</code> siga arrancando</strong>
+                <span>${esc(pf.smtp.message || 'El servidor SMTP puede tardar ~30s en su primer inicio.')}</span>
+              </span>
+              <span class="switch">
+                <input type="checkbox" id="skipVerify" ${w.skipVerify ? 'checked' : ''} />
+                <span class="switch-track"></span>
+              </span>
+            </label>
+          </div>
+        ` : `<input type="hidden" id="skipVerify" value="" />`}
+      </div>
+    `;
+
+    footer = wizardFooter(
+      `<button type="button" class="btn btn-secondary" data-action="enter-manual">Configurar paso a paso</button>`,
+      `<button type="button" class="btn btn-primary" data-action="finish">${ICONS.check} Activar Dispatch ahora</button>`
+    );
+
+    app.innerHTML = `
+      <div class="wizard-shell fade-in">
+        <header class="wizard-topbar">
+          ${renderBrand('Despliegue automático Coolify')}
+          <div class="step-counter-pill"><span class="badge-dot" style="background:var(--ok-dot)"></span> Activación rápida</div>
+        </header>
+        <main class="wizard-frame">${body}${footer}</main>
+      </div>
+    `;
+
+    bindWizard();
+    return;
+  }
+
+  /* --- STEP 1: Inicio --- */
+  if (w.step === 1) {
+    body = `
+      <div class="wizard-body">
+        <div class="step-header">
+          <div class="step-kicker">Paso 1 · Arquitectura</div>
+          <h1>Configura tu servidor de correo</h1>
+          <p>Elige cómo enviará Dispatch tus correos. Si desplegaste el stack en Coolify, el servicio interno <code>mail</code> ya está listo en la misma red Docker.</p>
+        </div>
+
+        <div class="path-grid">
+          <button type="button" class="path-card ${w.path === 'coolify' ? 'active' : ''}" data-action="path-coolify">
+            <div class="path-card-top">
+              <div class="path-card-icon">${ICONS.server}</div>
+              <div class="path-card-check">${ICONS.check}</div>
+            </div>
+            <div class="path-card-title">
+              <strong>Coolify · SMTP interno</strong>
+              <span class="badge badge-info">Recomendado</span>
+            </div>
+            <p>Usa el contenedor <code>mail:587</code> del mismo compose con el buzón definido en <code>MAIL_USER</code> y <code>MAIL_PASS</code>.</p>
+          </button>
+
+          <button type="button" class="path-card ${w.path === 'provider' ? 'active' : ''}" data-action="path-provider">
+            <div class="path-card-top">
+              <div class="path-card-icon">${ICONS.cloud}</div>
+              <div class="path-card-check">${ICONS.check}</div>
+            </div>
+            <div class="path-card-title">
+              <strong>Proveedor externo</strong>
+            </div>
+            <p>Conecta Gmail, Microsoft 365, SendGrid, Mailgun, Amazon SES o cualquier servidor SMTP externo.</p>
+          </button>
+        </div>
+
+        <div class="glossary-grid">
+          <div class="glossary-item">
+            <div class="glossary-item-ico">${ICONS.mail}</div>
+            <div>
+              <strong>Credenciales SMTP</strong>
+              <span>Son las del buzón emisor (ej. <code>noreply@tudominio.com</code>). En Coolify se crean automáticamente con <code>MAIL_USER</code> y <code>MAIL_PASS</code>.</span>
+            </div>
+          </div>
+          <div class="glossary-item">
+            <div class="glossary-item-ico">${ICONS.shield}</div>
+            <div>
+              <strong>Usuario administrador</strong>
+              <span>Se crea en el paso 5 y sirve exclusivamente para acceder a este panel (claves API, pruebas y logs).</span>
+            </div>
+          </div>
+        </div>
+
+        ${deploy.coolify ? `
+          <div class="callout ${deploy.domainConfigured ? 'info' : 'amber'}">
+            <div class="callout-ico">${deploy.domainConfigured ? ICONS.info : ICONS.alert}</div>
+            <div class="callout-body">
+              <h3>${deploy.domainConfigured ? 'Entorno Coolify detectado' : 'Entorno Coolify detectado · Falta definir MAIL_DOMAIN'}</h3>
+              ${(deploy.notes && deploy.notes.length) ? `<ul>${deploy.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
+              <p class="mt-1">Valores precargados: host <code>${esc(deploy.smtpHost || 'mail')}</code> · usuario <code>${esc(deploy.smtpUser || '—')}</code> · dominio <code>${esc(deploy.domain || 'sin definir')}</code>.</p>
+            </div>
+          </div>
+        ` : `
+          <div class="callout amber">
+            <div class="callout-ico">${ICONS.alert}</div>
+            <div class="callout-body">
+              <h3>Variables mínimas en Coolify</h3>
+              <p>Define solo <code>MAIL_DOMAIN</code>, <code>MAIL_USER</code> y <code>MAIL_PASS</code> en el recurso Compose. Todo lo demás (SMTP interno, DKIM, IP pública y JWT) se detecta automáticamente.</p>
+            </div>
+          </div>
+        `}
+      </div>
+    `;
+    footer = wizardFooter(
+      deploy.readyForExpress
+        ? `<button type="button" class="btn btn-soft" data-action="enter-express">Volver a activación rápida</button>`
+        : '',
+      `<button class="btn btn-primary" data-action="next">Continuar ${ICONS.arrowRight}</button>`
+    );
+  }
+
+  /* --- STEP 2: SMTP --- */
+  if (w.step === 2) {
+    const isCoolify = w.path === 'coolify' || w.provider === 'coolify';
+    body = `
+      <div class="wizard-body">
+        <div class="step-header">
+          <div class="step-kicker">Paso 2 · Conexión SMTP</div>
+          <h2>${isCoolify ? 'SMTP interno de Coolify' : 'Configura tu proveedor SMTP'}</h2>
+          <p>${isCoolify
+            ? 'Los parámetros de red interna vienen listos del despliegue. Revisa el buzón y prueba la conexión.'
+            : 'Selecciona un proveedor para autocompletar host y puerto, o ingresa los datos de tu servidor SMTP.'}</p>
+        </div>
+
+        ${isCoolify ? `
+          <div class="callout info mb-2">
+            <div class="callout-ico">${ICONS.server}</div>
+            <div class="callout-body">
+              <h3>Red interna Docker activa</h3>
+              <p>La API se comunica con el servicio <code>mail</code> por el puerto <code>587</code> dentro de la red <code>dispatch</code>. No utilices la IP pública aquí.</p>
+            </div>
+          </div>
+          <input type="hidden" id="provider" value="coolify" />
+        ` : `
+          <div class="field">
+            <label>Proveedor SMTP</label>
+            <div class="provider-grid">
+              ${EXTERNAL_PROVIDERS.map((p) => `
+                <button type="button" class="provider-card ${w.provider === p.id ? 'active' : ''}" data-provider="${p.id}">
+                  <strong>${esc(p.name)}</strong>
+                  <span>${esc(p.host)}</span>
+                </button>
+              `).join('')}
+            </div>
+            <input type="hidden" id="provider" value="${esc(w.provider)}" />
+          </div>
+        `}
+
+        <div class="form-grid-2">
+          <div class="field">
+            <div class="field-head">
+              <label for="smtpHost">Host SMTP</label>
+              ${isCoolify ? '<span class="field-tag">Automático</span>' : ''}
+            </div>
+            <input id="smtpHost" type="text" value="${esc(w.smtpHost || (isCoolify ? 'mail' : ''))}" ${isCoolify ? 'readonly' : ''} placeholder="smtp.proveedor.com" />
+          </div>
+          <div class="field">
+            <div class="field-head">
+              <label for="smtpPort">Puerto</label>
+              ${isCoolify ? '<span class="field-tag">STARTTLS</span>' : ''}
+            </div>
+            <input id="smtpPort" type="number" value="${esc(w.smtpPort || 587)}" ${isCoolify ? 'readonly' : ''} placeholder="587" />
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="smtpUser">Usuario SMTP (buzón)</label>
+            <input id="smtpUser" type="text" value="${esc(w.smtpUser)}" autocomplete="off" placeholder="noreply@tudominio.com" />
+          </div>
+          <div class="field">
+            <label for="smtpPass">Contraseña SMTP</label>
+            <div class="input-wrap">
+              <input id="smtpPass" type="password" value="${w.useEnvPass ? '' : esc(w.smtpPass)}" placeholder="${w.useEnvPass || deploy.hasSmtpPass ? 'Usando MAIL_PASS del entorno' : 'Contraseña del buzón'}" autocomplete="new-password" />
+              <button type="button" class="input-eye" data-toggle-pw="smtpPass" aria-label="Mostrar contraseña">${ICONS.eye}</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="toggle-list">
+          ${isCoolify || deploy.hasSmtpPass ? `
+            <label class="toggle-row" for="useEnvPass">
+              <span class="toggle-info">
+                <strong>Usar contraseña del entorno</strong>
+                <span>Toma automáticamente <code>MAIL_PASS</code> / <code>SMTP_PASS</code> configurado en el servidor.</span>
+              </span>
+              <span class="switch">
+                <input type="checkbox" id="useEnvPass" ${w.useEnvPass ? 'checked' : ''} />
+                <span class="switch-track"></span>
+              </span>
+            </label>
+          ` : ''}
+
+          <label class="toggle-row" for="smtpSecure">
+            <span class="toggle-info">
+              <strong>TLS implícito (SMTPS)</strong>
+              <span>Actívalo únicamente si tu servidor usa conexión segura directa en el puerto 465.</span>
+            </span>
+            <span class="switch">
+              <input type="checkbox" id="smtpSecure" ${w.smtpSecure ? 'checked' : ''} />
+              <span class="switch-track"></span>
+            </span>
+          </label>
+        </div>
+
+        ${w.verified ? `
+          <div class="callout ok mt-2">
+            <div class="callout-ico">${ICONS.checkCircle}</div>
+            <div class="callout-body">
+              <h3>Conexión SMTP verificada</h3>
+              <p>El servidor respondió y autenticó correctamente. Ya puedes continuar al siguiente paso.</p>
+            </div>
+          </div>
+        ` : w.verifyError ? `
+          <div class="callout danger mt-2">
+            <div class="callout-ico">${ICONS.alert}</div>
+            <div class="callout-body">
+              <h3>No se pudo verificar el SMTP</h3>
+              <p>${esc(w.verifyError)}</p>
+            </div>
+          </div>
+        ` : ''}
+      </div>
+    `;
+    footer = wizardFooter(
+      `<button class="btn btn-secondary" data-action="prev">${ICONS.arrowLeft} Atrás</button>`,
+      `
+        <button class="btn btn-soft" data-action="verify-smtp">${ICONS.plug} Probar conexión</button>
+        <button class="btn btn-primary" data-action="next">Continuar ${ICONS.arrowRight}</button>
+      `
+    );
+  }
+
+  /* --- STEP 3: Dominio y DNS --- */
+  if (w.step === 3) {
+    const suggest = w.dnsSuggest;
+    const check = w.dnsCheck;
+    body = `
+      <div class="wizard-body">
+        <div class="step-header">
+          <div class="step-kicker">Paso 3 · Dominio y DNS</div>
+          <h2>Configura los registros DNS públicos</h2>
+          <p>Para asegurar una buena entregabilidad y evitar spam, publica <code>mail.tudominio.com</code> hacia la IP de tu servidor junto con SPF, DKIM y DMARC.</p>
+        </div>
+
+        <div class="field">
+          <label for="domain">Dominio emisor</label>
+          <div class="input-action-row">
+            <input id="domain" type="text" value="${esc(w.domain)}" placeholder="tudominio.com" />
+            <button class="btn btn-soft" data-action="dns-refresh" type="button">${ICONS.refresh} Generar y comprobar</button>
+          </div>
+          <span class="field-hint">Introduce solo el dominio raíz, sin <code>https://</code> ni rutas.</span>
+        </div>
+
+        ${check ? `<div class="mt-2">${renderDnsStatusCards(check)}</div>` : ''}
+
+        ${suggest ? `
+          ${suggest.providerHint ? `
+            <div class="callout info mb-2">
+              <div class="callout-ico">${ICONS.info}</div>
+              <div class="callout-body">
+                <h3>Recomendación</h3>
+                <p>${esc(suggest.providerHint)}</p>
+              </div>
+            </div>
+          ` : ''}
+
+          ${renderDnsRecordsTable(suggest)}
+
+          ${!suggest.dkim?.found ? `
+            <div class="callout amber">
+              <div class="callout-ico">${ICONS.key}</div>
+              <div class="callout-body">
+                <h3>Clave DKIM (docker-mailserver)</h3>
+                <p>Cuando <code>mail-init</code> termine de generar las claves en <code>mail-config</code>, Dispatch las leerá automáticamente aquí para que puedas copiar el TXT con un clic.</p>
+              </div>
+            </div>
+          ` : ''}
+        ` : ''}
+      </div>
+    `;
+    footer = wizardFooter(
+      `<button class="btn btn-secondary" data-action="prev">${ICONS.arrowLeft} Atrás</button>`,
+      `<button class="btn btn-primary" data-action="next">Continuar ${ICONS.arrowRight}</button>`
+    );
+  }
+
+  /* --- STEP 4: Remitente --- */
+  if (w.step === 4) {
+    const initial = (w.fromName || w.fromLocalPart || 'D').trim().charAt(0).toUpperCase();
+    const domain = cleanDomain(w.domain) || 'tudominio.com';
+    body = `
+      <div class="wizard-body">
+        <div class="step-header">
+          <div class="step-kicker">Paso 4 · Identidad del remitente</div>
+          <h2>Define cómo verán tus correos</h2>
+          <p>Esta dirección aparecerá en la bandeja de entrada de tus destinatarios. Debe coincidir con tu buzón SMTP o un alias permitido.</p>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="fromLocalPart">Dirección remitente</label>
+            <div class="input-addon-group">
+              <input id="fromLocalPart" type="text" value="${esc(w.fromLocalPart)}" placeholder="noreply" />
+              <span class="input-addon">@${esc(domain)}</span>
+            </div>
+          </div>
+          <div class="field">
+            <label for="fromName">Nombre visible</label>
+            <input id="fromName" type="text" value="${esc(w.fromName)}" placeholder="Mi Aplicación" />
+          </div>
+        </div>
+
+        <div class="mail-preview-card">
+          <div class="mail-preview-bar">
+            <span>Vista previa en bandeja de entrada</span>
+            <div class="mail-preview-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+          </div>
+          <div class="mail-preview-content">
+            <div class="mail-avatar" id="preview-avatar">${esc(initial)}</div>
+            <div class="mail-meta">
+              <div class="mail-meta-top">
+                <span class="mail-from-name" id="preview-name">${esc(w.fromName || w.fromLocalPart || 'Dispatch')}</span>
+                <span class="mail-time">Ahora</span>
+              </div>
+              <div class="mail-from-addr" id="preview-email">&lt;${esc(fromEmailPreview())}&gt;</div>
+              <div class="mail-subject">Bienvenido a nuestra plataforma</div>
+              <div class="mail-snippet">Tu cuenta ha sido verificada y ya puedes comenzar a usar el servicio…</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    footer = wizardFooter(
+      `<button class="btn btn-secondary" data-action="prev">${ICONS.arrowLeft} Atrás</button>`,
+      `<button class="btn btn-primary" data-action="next">Continuar ${ICONS.arrowRight}</button>`
+    );
+  }
+
+  /* --- STEP 5: Admin --- */
+  if (w.step === 5) {
+    const pwInfo = passwordScore(w.adminPassword);
+    body = `
+      <div class="wizard-body">
+        <div class="step-header">
+          <div class="step-kicker">Paso 5 · Acceso administrador</div>
+          <h2>Crea tu cuenta del panel</h2>
+          <p>Usarás estas credenciales para iniciar sesión en Dispatch, rotar API keys, enviar correos de prueba y consultar logs.</p>
+        </div>
+
+        <div class="review-summary">
+          <div class="review-item">
+            <span>Servidor SMTP</span>
+            <strong title="${esc(w.smtpHost)}:${esc(w.smtpPort)}">${esc(w.smtpHost || 'mail')}:${esc(w.smtpPort || 587)}</strong>
+          </div>
+          <div class="review-item">
+            <span>Remitente</span>
+            <strong title="${esc(fromEmailPreview())}">${esc(fromEmailPreview())}</strong>
+          </div>
+          <div class="review-item">
+            <span>Dominio</span>
+            <strong title="${esc(cleanDomain(w.domain))}">${esc(cleanDomain(w.domain) || '—')}</strong>
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="adminEmail">Correo administrador</label>
+            <input id="adminEmail" type="email" value="${esc(w.adminEmail)}" autocomplete="username" placeholder="admin@tudominio.com" />
+          </div>
+          <div class="field">
+            <label for="adminPassword">Contraseña</label>
+            <div class="input-wrap">
+              <input id="adminPassword" type="password" value="${esc(w.adminPassword)}" autocomplete="new-password" placeholder="Mínimo 8 caracteres" />
+              <button type="button" class="input-eye" data-toggle-pw="adminPassword" aria-label="Mostrar contraseña">${ICONS.eye}</button>
+            </div>
+            <div class="pw-meter" id="pw-meter" data-level="${pwInfo.level}">
+              <div class="pw-bars"><span></span><span></span><span></span><span></span></div>
+              <span class="pw-label" id="pw-label">${esc(pwInfo.label)}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="toggle-list mt-2">
+          <label class="toggle-row" for="skipVerify">
+            <span class="toggle-info">
+              <strong>Guardar sin validar conexión SMTP</strong>
+              <span>Útil si el servidor de correo aún se está inicializando o activarás las credenciales después.</span>
+            </span>
+            <span class="switch">
+              <input type="checkbox" id="skipVerify" ${w.skipVerify ? 'checked' : ''} />
+              <span class="switch-track"></span>
+            </span>
+          </label>
+        </div>
+      </div>
+    `;
+    footer = wizardFooter(
+      `<button class="btn btn-secondary" data-action="prev">${ICONS.arrowLeft} Atrás</button>`,
+      `<button class="btn btn-primary" data-action="finish">${ICONS.check} Guardar y activar API</button>`
+    );
+  }
+
+  /* --- STEP 6: Listo --- */
+  if (w.step === 6) {
+    body = `
+      <div class="wizard-body">
+        <div class="success-hero">
+          <div class="success-badge">${ICONS.checkCircle}</div>
+          <h1>Todo listo para enviar correos</h1>
+          <p>Tu servicio Dispatch quedó configurado con el remitente <strong>${esc(state.overview?.settings?.fromEmail || fromEmailPreview())}</strong>.</p>
+        </div>
+
+        <div class="callout amber mb-2">
+          <div class="callout-ico">${ICONS.key}</div>
+          <div class="callout-body">
+            <h3>Guarda tu API Key principal ahora</h3>
+            <p>Por seguridad, esta clave completa solo se muestra una vez. Úsala en el header <code>X-API-Key</code> de tus peticiones.</p>
+          </div>
+        </div>
+
+        <div class="secret-box mb-2">
+          <code id="api-key-once">${esc(state.apiKeyOnce)}</code>
+          <button type="button" class="btn btn-sm btn-copy-dark" data-action="copy-key">${ICONS.copy} Copiar clave</button>
+        </div>
+
+        ${w.dnsSuggest?.records?.length ? `
+          <div class="mt-3">
+            ${renderDnsRecordsTable(w.dnsSuggest, { compact: true })}
+          </div>
+        ` : ''}
+      </div>
+    `;
+    footer = wizardFooter(
+      `<button type="button" class="btn btn-secondary" data-action="go-dashboard-dns">${ICONS.globe} Ver estado DNS</button>`,
+      `<button class="btn btn-primary" data-action="go-dashboard">Abrir el portal ${ICONS.arrowRight}</button>`
+    );
+  }
+
+  app.innerHTML = `
+    <div class="wizard-shell fade-in">
+      <header class="wizard-topbar">
+        ${renderBrand('Asistente de configuración')}
+        <div class="step-counter-pill">Paso ${w.step} de 6</div>
+      </header>
+      ${renderWizardStepper()}
+      <main class="wizard-frame">${body}${footer}</main>
+    </div>
+  `;
+
+  bindWizard();
+}
+
+function readWizardFields() {
+  const w = state.wizard;
+  const val = (id) => document.getElementById(id)?.value;
+  const checked = (id) => Boolean(document.getElementById(id)?.checked);
+
+  if (document.getElementById('smtpHost')) {
+    w.provider = val('provider') || w.provider;
+    w.smtpHost = val('smtpHost') || (w.path === 'coolify' ? 'mail' : '');
+    w.smtpPort = Number(val('smtpPort') || 587);
+    w.smtpUser = val('smtpUser') || '';
+    w.smtpPass = val('smtpPass') || '';
+    w.smtpSecure = checked('smtpSecure');
+    if (document.getElementById('useEnvPass')) {
+      w.useEnvPass = checked('useEnvPass');
+    }
+  }
+  if (document.getElementById('domain')) w.domain = val('domain') || '';
+  if (document.getElementById('fromLocalPart')) {
+    w.fromLocalPart = val('fromLocalPart') || 'noreply';
+    w.fromName = val('fromName') || '';
+  }
+  if (document.getElementById('adminEmail')) {
+    w.adminEmail = val('adminEmail') || '';
+    w.adminPassword = val('adminPassword') || '';
+    w.skipVerify = checked('skipVerify');
+  }
+}
+
+function smtpPassPayload() {
+  const w = state.wizard;
+  if (w.useEnvPass || (!w.smtpPass && w.deploy?.hasSmtpPass)) return '__ENV__';
+  return w.smtpPass;
+}
+
+async function applyPreset(provider) {
+  try {
+    const data = await api('/api/setup/smtp-presets');
+    const preset = data.presets.find((p) => p.id === provider);
+    if (!preset) return;
+    state.wizard.provider = provider;
+    state.wizard.verified = false;
+    state.wizard.verifyError = '';
+    if (provider === 'coolify') {
+      state.wizard.path = 'coolify';
+      state.wizard.smtpHost = 'mail';
+      state.wizard.smtpPort = 587;
+      state.wizard.smtpSecure = false;
+      state.wizard.useEnvPass = true;
+      if (state.wizard.deploy?.smtpUser) state.wizard.smtpUser = state.wizard.deploy.smtpUser;
+    } else if (provider !== 'custom') {
+      state.wizard.path = 'provider';
+      state.wizard.smtpHost = preset.host || state.wizard.smtpHost;
+      state.wizard.smtpPort = preset.port || 587;
+      state.wizard.smtpSecure = Boolean(preset.secure);
+      state.wizard.useEnvPass = false;
+    } else {
+      state.wizard.path = 'provider';
+      state.wizard.useEnvPass = false;
+    }
+    renderWizard();
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+function bindWizard() {
+  bindPasswordToggles();
+
+  // Clickable completed steps
+  app.querySelectorAll('[data-goto-step]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      readWizardFields();
+      state.wizard.step = Number(btn.dataset.gotoStep);
+      renderWizard();
+    });
+  });
+
+  // Provider cards (Step 2 External)
+  app.querySelectorAll('[data-provider]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      readWizardFields();
+      applyPreset(btn.dataset.provider);
+    });
+  });
+
+  // Inline copy buttons (Step 3 DNS)
+  app.querySelectorAll('[data-copy-text]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      copyToClipboard(btn.dataset.copyText, btn, 'Registro DNS copiado');
+    });
+  });
+
+  // Live preview updates (Step 4)
+  const localInput = document.getElementById('fromLocalPart');
+  const nameInput = document.getElementById('fromName');
+  const updateSenderPreview = () => {
+    readWizardFields();
+    const name = (state.wizard.fromName || state.wizard.fromLocalPart || 'Dispatch').trim();
+    const avatarEl = document.getElementById('preview-avatar');
+    const nameEl = document.getElementById('preview-name');
+    const emailEl = document.getElementById('preview-email');
+    if (avatarEl) avatarEl.textContent = name.charAt(0).toUpperCase() || 'D';
+    if (nameEl) nameEl.textContent = name;
+    if (emailEl) emailEl.textContent = `<${fromEmailPreview()}>`;
+  };
+  localInput?.addEventListener('input', updateSenderPreview);
+  nameInput?.addEventListener('input', updateSenderPreview);
+
+  // Live password meter (Step 5)
+  const adminPw = document.getElementById('adminPassword');
+  adminPw?.addEventListener('input', () => {
+    const info = passwordScore(adminPw.value);
+    const meter = document.getElementById('pw-meter');
+    const label = document.getElementById('pw-label');
+    if (meter) meter.dataset.level = String(info.level);
+    if (label) label.textContent = info.label;
+  });
+
+  // Toggle env pass updates placeholder cleanly & typing manual password unchecks env toggle
+  const envPassToggle = document.getElementById('useEnvPass');
+  const smtpPassInput = document.getElementById('smtpPass');
+  envPassToggle?.addEventListener('change', () => {
+    if (smtpPassInput) {
+      smtpPassInput.placeholder = envPassToggle.checked
+        ? 'Usando MAIL_PASS del entorno'
+        : 'Contraseña del buzón';
+    }
+  });
+  smtpPassInput?.addEventListener('input', () => {
+    if (smtpPassInput.value && envPassToggle?.checked) {
+      envPassToggle.checked = false;
+      state.wizard.useEnvPass = false;
+    }
+  });
+
+  // Action buttons
+  app.querySelectorAll('[data-action]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const action = btn.dataset.action;
+      readWizardFields();
+
+      if (action === 'path-coolify') {
+        state.wizard.path = 'coolify';
+        state.wizard.provider = 'coolify';
+        state.wizard.smtpHost = state.wizard.deploy?.smtpHost || 'mail';
+        state.wizard.smtpPort = state.wizard.deploy?.smtpPort || 587;
+        state.wizard.smtpSecure = false;
+        if (state.wizard.deploy?.smtpUser) state.wizard.smtpUser = state.wizard.deploy.smtpUser;
+        state.wizard.useEnvPass = Boolean(state.wizard.deploy?.hasSmtpPass);
+        renderWizard();
+        return;
+      }
+
+      if (action === 'path-provider') {
+        state.wizard.path = 'provider';
+        state.wizard.provider = 'custom';
+        state.wizard.smtpHost = '';
+        state.wizard.useEnvPass = false;
+        renderWizard();
+        return;
+      }
+
+      if (action === 'next') {
+        if (state.wizard.step === 1 && !state.wizard.path) {
+          return toast('Elige Coolify o proveedor externo', 'error');
+        }
+        if (state.wizard.step === 2) {
+          if (!state.wizard.smtpHost || !state.wizard.smtpUser) {
+            return toast('Completa el host y el usuario SMTP', 'error');
+          }
+          if (!state.wizard.useEnvPass && !state.wizard.smtpPass && !state.wizard.deploy?.hasSmtpPass) {
+            return toast('Indica la contraseña SMTP o activa la del entorno', 'error');
+          }
+        }
+        if (state.wizard.step === 3) {
+          if (!state.wizard.domain) return toast('Indica el dominio emisor', 'error');
+          if (!state.wizard.dnsSuggest) await refreshDns(false);
+        }
+        if (state.wizard.step === 4) {
+          if (!state.wizard.fromLocalPart.trim()) return toast('Indica la dirección del remitente', 'error');
+        }
+        state.wizard.step += 1;
+        if (state.wizard.step === 3 && state.wizard.domain && !state.wizard.dnsSuggest) {
+          await refreshDns(false);
+        }
+        renderWizard();
+        return;
+      }
+
+      if (action === 'prev') {
+        state.wizard.step = Math.max(1, state.wizard.step - 1);
+        renderWizard();
+        return;
+      }
+
+      if (action === 'verify-smtp') {
+        setBtnLoading(btn, true, 'Probando…');
+        try {
+          const result = await api('/api/setup/verify-smtp', {
+            method: 'POST',
+            body: JSON.stringify({
+              smtpHost: state.wizard.smtpHost,
+              smtpPort: state.wizard.smtpPort,
+              smtpSecure: state.wizard.smtpSecure,
+              smtpUser: state.wizard.smtpUser,
+              smtpPass: smtpPassPayload(),
+            }),
+          });
+          state.wizard.verified = true;
+          state.wizard.verifyError = '';
+          toast(result.message || 'Conexión SMTP verificada');
+          renderWizard();
+        } catch (err) {
+          state.wizard.verified = false;
+          state.wizard.verifyError = err.data?.message || err.message;
+          toast(state.wizard.verifyError, 'error');
+          renderWizard();
+        }
+        return;
+      }
+
+      if (action === 'dns-refresh') {
+        setBtnLoading(btn, true, 'Consultando…');
+        await refreshDns(true);
+        return;
+      }
+
+      if (action === 'finish') {
+        await finishSetup(btn);
+        return;
+      }
+
+      if (action === 'enter-manual') {
+        state.wizard.expressMode = false;
+        state.wizard.step = 1;
+        renderWizard();
+        return;
+      }
+
+      if (action === 'enter-express') {
+        state.wizard.expressMode = true;
+        renderWizard();
+        return;
+      }
+
+      if (action === 'retry-preflight') {
+        await runPreflight();
+        return;
+      }
+
+      if (action === 'copy-zone') {
+        const text = formatDnsZoneText(state.wizard.dnsSuggest);
+        if (text) await copyToClipboard(text, btn, 'Registros DNS copiados');
+        return;
+      }
+
+      if (action === 'copy-key') {
+        await copyToClipboard(state.apiKeyOnce, btn, 'API key copiada');
+        return;
+      }
+
+      if (action === 'go-dashboard-dns') {
+        state.dashTab = 'dns';
+        setBtnLoading(btn, true, 'Abriendo…');
+        await loadDns();
+        await loadDashboard();
+        return;
+      }
+
+      if (action === 'go-dashboard') {
+        setBtnLoading(btn, true, 'Abriendo…');
+        await loadDashboard();
+      }
+    });
+  });
+}
+
+async function refreshDns(rerender = true) {
+  readWizardFields();
+  if (!state.wizard.domain.trim()) {
+    toast('Escribe el dominio primero', 'error');
+    if (rerender) renderWizard();
+    return;
+  }
+  try {
+    state.wizard.dnsSuggest = await api('/api/setup/dns-suggest', {
+      method: 'POST',
+      body: JSON.stringify({
+        domain: state.wizard.domain,
+        smtpHost: state.wizard.smtpHost,
+      }),
+    });
+    state.wizard.dnsCheck = await api('/api/setup/dns-check', {
+      method: 'POST',
+      body: JSON.stringify({ domain: state.wizard.domain }),
+    });
+    if (rerender) {
+      toast('Registros DNS actualizados');
+      renderWizard();
+    }
+  } catch (err) {
+    toast(err.message, 'error');
+    if (rerender) renderWizard();
+  }
+}
+
+async function finishSetup(btn) {
+  readWizardFields();
+  const w = state.wizard;
+  if (!w.adminEmail || w.adminPassword.length < 8) {
+    return toast('Ingresa un email válido y una contraseña de al menos 8 caracteres', 'error');
+  }
+  setBtnLoading(btn, true, 'Guardando…');
+  try {
+    const data = await api('/api/setup/complete', {
+      method: 'POST',
+      body: JSON.stringify({
+        adminEmail: w.adminEmail,
+        adminPassword: w.adminPassword,
+        provider: w.provider,
+        smtpHost: w.smtpHost || 'mail',
+        smtpPort: w.smtpPort || 587,
+        smtpSecure: w.smtpSecure,
+        smtpUser: w.smtpUser,
+        smtpPass: smtpPassPayload(),
+        domain: w.domain,
+        fromLocalPart: w.fromLocalPart,
+        fromName: w.fromName,
+        skipVerify: w.skipVerify,
+      }),
+    });
+    state.setupComplete = true;
+    state.token = data.token;
+    localStorage.setItem('admin_token', data.token);
+    state.apiKeyOnce = data.apiKey;
+    localStorage.setItem('api_key_once', data.apiKey);
+    state.wizard.expressMode = false;
+    state.wizard.step = 6;
+    if (data.dns) {
+      state.wizard.dnsSuggest = data.dns;
+    }
+    state.overview = {
+      settings: { fromEmail: data.fromEmail, domain: data.domain },
+      publicUrl: window.location.origin,
+    };
+    toast('Configuración guardada correctamente');
+    renderWizard();
+  } catch (err) {
+    setBtnLoading(btn, false);
+    const extra = err.data?.verify?.message ? ` (${err.data.verify.message})` : '';
+    toast(err.message + extra, 'error');
+  }
+}
+
+/* ============================================================================
+   PORTAL / DASHBOARD
+   ============================================================================ */
+const PORTAL_NAV = [
+  { id: 'api', label: 'Integración API', icon: 'code', title: 'Integración API', subtitle: 'Endpoint, ejemplos listos para copiar y esquema del payload.' },
+  { id: 'test', label: 'Correo de prueba', icon: 'send', title: 'Correo de prueba', subtitle: 'Valida que tu servidor SMTP entrega mensajes correctamente.' },
+  { id: 'keys', label: 'API Keys', icon: 'key', title: 'Claves de API', subtitle: 'Administra credenciales de acceso para tus aplicaciones.' },
+  { id: 'dns', label: 'Dominio y DNS', icon: 'globe', title: 'Dominio y DNS', subtitle: 'Verifica SPF, DMARC, MX y copia los registros sugeridos.' },
+  { id: 'logs', label: 'Historial', icon: 'list', title: 'Historial de envíos', subtitle: 'Registro de correos procesados recientemente por la API.' },
+  { id: 'settings', label: 'Configuración', icon: 'sliders', title: 'Configuración SMTP', subtitle: 'Actualiza los parámetros del servidor de correo y remitente.' },
+];
+
+function renderPortalSection(o, s) {
+  /* --- TAB: API --- */
+  if (state.dashTab === 'api') {
+    const examples = codeExamples();
+    const rawCode = examples[state.lang] || examples.curl;
+    const endpoint = `${publicBase()}/api/mail/send`;
+
+    return `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Endpoint de envío</h2>
+            <p>Envía correos transaccionales con una sola petición HTTP autenticada con <code>X-API-Key</code>.</p>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="endpoint-bar">
+            <span class="method-pill">POST</span>
+            <span class="endpoint-url">${esc(endpoint)}</span>
+            <button type="button" class="btn btn-secondary btn-sm" data-copy-endpoint="${esc(endpoint)}">${ICONS.copy} Copiar URL</button>
+          </div>
+
+          <div class="code-window">
+            <div class="code-window-bar">
+              <div class="lang-tabs" role="tablist">
+                ${Object.keys(examples).map((k) => `
+                  <button type="button" role="tab" aria-selected="${state.lang === k}" class="lang-tab ${state.lang === k ? 'active' : ''}" data-lang="${k}">${esc(LANG_LABELS[k] || k)}</button>
+                `).join('')}
+              </div>
+              <button type="button" class="copy-code-btn" data-action="copy-code">${ICONS.copy} Copiar código</button>
+            </div>
+            <pre><code id="code-sample-visual">${highlightCode(rawCode)}</code></pre>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Referencia del Payload JSON</h2>
+            <p>Campos aceptados en el cuerpo de la petición <code>POST /api/mail/send</code>.</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="schema-table">
+            <thead>
+              <tr>
+                <th>Campo</th>
+                <th>Tipo</th>
+                <th>Requisito</th>
+                <th>Descripción</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>to</code></td>
+                <td><span class="type-pill">string | string[]</span></td>
+                <td><span class="badge badge-info">Requerido</span></td>
+                <td>Dirección de destino o lista de destinatarios válidos.</td>
+              </tr>
+              <tr>
+                <td><code>subject</code></td>
+                <td><span class="type-pill">string</span></td>
+                <td><span class="badge badge-info">Requerido</span></td>
+                <td>Asunto del correo (máximo 200 caracteres).</td>
+              </tr>
+              <tr>
+                <td><code>html</code></td>
+                <td><span class="type-pill">string</span></td>
+                <td><span class="badge badge-neutral">html o text</span></td>
+                <td>Contenido en formato HTML del mensaje.</td>
+              </tr>
+              <tr>
+                <td><code>text</code></td>
+                <td><span class="type-pill">string</span></td>
+                <td><span class="badge badge-neutral">html o text</span></td>
+                <td>Versión en texto plano (recomendada junto con HTML).</td>
+              </tr>
+              <tr>
+                <td><code>replyTo</code></td>
+                <td><span class="type-pill">string</span></td>
+                <td><span class="badge badge-neutral">Opcional</span></td>
+                <td>Correo alternativo al que llegarán las respuestas.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  /* --- TAB: TEST MAIL --- */
+  if (state.dashTab === 'test') {
+    const initial = (s.fromName || s.fromEmail || 'D').trim().charAt(0).toUpperCase();
+    return `
+      <div class="split-2">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Enviar mensaje de verificación</h2>
+              <p>Dispara un correo real usando tu configuración SMTP activa.</p>
+            </div>
+          </div>
+          <div class="card-body">
+            <form id="test-form">
+              <div class="field">
+                <label>Remitente configurado</label>
+                <input type="text" value="${esc(s.fromName ? `${s.fromName} <${s.fromEmail}>` : (s.fromEmail || '—'))}" readonly />
+              </div>
+              <div class="field">
+                <label for="test-to">Correo de destino</label>
+                <input id="test-to" name="to" type="email" required placeholder="tu@email.com" />
+                <span class="field-hint">Usa una cuenta real donde puedas revisar bandeja de entrada y spam.</span>
+              </div>
+              <button id="test-submit" class="btn btn-primary mt-1" type="submit">${ICONS.send} Enviar correo de prueba</button>
+            </form>
+
+            ${state.testResult ? `
+              <div class="callout ${state.testResult.ok ? 'ok' : 'danger'} mt-2">
+                <div class="callout-ico">${state.testResult.ok ? ICONS.checkCircle : ICONS.alert}</div>
+                <div class="callout-body">
+                  <h3>${state.testResult.ok ? 'Correo entregado al SMTP' : 'Error al enviar prueba'}</h3>
+                  <p>${esc(state.testResult.message)}</p>
+                  ${state.testResult.messageId ? `<p class="mt-1">ID: <code>${esc(state.testResult.messageId)}</code></p>` : ''}
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Vista previa del mensaje</h2>
+              <p>Así llegará la prueba al destinatario.</p>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="mail-preview-card" style="margin-top:0">
+              <div class="mail-preview-bar">
+                <span>Bandeja de entrada</span>
+                <div class="mail-preview-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+              </div>
+              <div class="mail-preview-content">
+                <div class="mail-avatar">${esc(initial)}</div>
+                <div class="mail-meta">
+                  <div class="mail-meta-top">
+                    <span class="mail-from-name">${esc(s.fromName || 'Dispatch')}</span>
+                    <span class="mail-time">Ahora</span>
+                  </div>
+                  <div class="mail-from-addr">&lt;${esc(s.fromEmail || '—')}&gt;</div>
+                  <div class="mail-subject">Prueba SMTP Mail API</div>
+                  <div class="mail-snippet">Si recibes este mensaje, tu SMTP Mail API está configurada correctamente. Dominio: ${esc(s.domain || '—')}.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  /* --- TAB: API KEYS --- */
+  if (state.dashTab === 'keys') {
+    const keys = o.apiKeys || [];
+    const activeCount = keys.filter((k) => !k.revoked).length;
+
+    return `
+      ${state.apiKeyOnce ? `
+        <div class="card">
+          <div class="card-body">
+            <div class="callout amber mb-2">
+              <div class="callout-ico">${ICONS.key}</div>
+              <div class="callout-body">
+                <h3>Última clave generada · Guárdala en un lugar seguro</h3>
+                <p>No podrás volver a verla completa cuando cierres este aviso o recargues desde otro dispositivo.</p>
+              </div>
+              <button type="button" class="icon-btn" data-action="dismiss-key" title="Ocultar aviso">${ICONS.x}</button>
+            </div>
+            <div class="secret-box">
+              <code>${esc(state.apiKeyOnce)}</code>
+              <button type="button" class="btn btn-sm btn-copy-dark" data-action="copy-key">${ICONS.copy} Copiar</button>
+            </div>
+          </div>
+        </div>
+      ` : ''}
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Claves registradas (${activeCount} activas)</h2>
+            <p>Crea claves independientes por proyecto o entorno para revocarlas sin afectar al resto.</p>
+          </div>
+          <form id="new-key-form" class="inline-create-form">
+            <input name="name" type="text" maxlength="80" value="${esc(state.keyNameDraft)}" placeholder="Nombre (ej. Backend Prod)" />
+            <button id="new-key-submit" class="btn btn-primary btn-sm" type="submit">${ICONS.plus} Nueva clave</button>
+          </form>
+        </div>
+
+        ${keys.length ? `
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Nombre</th>
+                  <th>Prefijo</th>
+                  <th>Estado</th>
+                  <th>Creada</th>
+                  <th>Último uso</th>
+                  <th style="text-align:right">Acción</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${keys.map((k) => `
+                  <tr>
+                    <td><strong style="color:var(--ink)">${esc(k.name)}</strong></td>
+                    <td><code>${esc(k.key_prefix)}…</code></td>
+                    <td>
+                      ${k.revoked
+                        ? '<span class="badge badge-bad"><span class="badge-dot"></span>Revocada</span>'
+                        : '<span class="badge badge-ok"><span class="badge-dot"></span>Activa</span>'}
+                    </td>
+                    <td>${esc(formatDate(k.created_at))}</td>
+                    <td>${esc(formatDate(k.last_used_at))}</td>
+                    <td style="text-align:right">
+                      ${k.revoked
+                        ? '<span style="color:var(--muted-light);font-size:.78rem">—</span>'
+                        : state.confirmRevokeId === k.id
+                          ? `<div class="confirm-inline">
+                               <button type="button" class="btn btn-danger-solid btn-sm" data-confirm-revoke="${k.id}">Confirmar</button>
+                               <button type="button" class="btn btn-secondary btn-sm" data-cancel-revoke>Cancelar</button>
+                             </div>`
+                          : `<button type="button" class="btn btn-danger btn-sm" data-ask-revoke="${k.id}">Revocar</button>`}
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : `
+          <div class="empty-state">
+            <div class="empty-state-ico">${ICONS.key}</div>
+            <h3>Sin claves creadas</h3>
+            <p>Genera tu primera API key para autenticar el endpoint de envío.</p>
+          </div>
+        `}
+      </div>
+    `;
+  }
+
+  /* --- TAB: DNS --- */
+  if (state.dashTab === 'dns') {
+    const suggest = state.dnsBundle?.suggest;
+    const check = state.dnsBundle?.check;
+
+    return `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Estado del dominio · <code>${esc(s.domain || '—')}</code></h2>
+            <p>Comprobación en vivo de registros de autenticación de correo.</p>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" data-action="reload-dns">${ICONS.refresh} Comprobar ahora</button>
+        </div>
+        <div class="card-body">
+          ${check ? renderDnsStatusCards(check) : `
+            <div class="callout info mb-2">
+              <div class="callout-ico">${ICONS.info}</div>
+              <div class="callout-body">
+                <h3>Sin comprobación reciente</h3>
+                <p>Pulsa “Comprobar ahora” para consultar el estado actual de tus registros DNS.</p>
+              </div>
+            </div>
+          `}
+
+          ${suggest?.providerHint ? `
+            <div class="callout info mb-2">
+              <div class="callout-ico">${ICONS.globe}</div>
+              <div class="callout-body">
+                <h3>Guía para tu proveedor</h3>
+                <p>${esc(suggest.providerHint)}</p>
+              </div>
+            </div>
+          ` : ''}
+
+          ${renderDnsRecordsTable(suggest)}
+        </div>
+      </div>
+    `;
+  }
+
+  /* --- TAB: LOGS --- */
+  if (state.dashTab === 'logs') {
+    const allLogs = state.logs || [];
+    const sentCount = allLogs.filter((l) => l.status === 'sent').length;
+    const errCount = allLogs.length - sentCount;
+    const q = state.logsQuery.trim().toLowerCase();
+    const filtered = allLogs.filter((l) => {
+      if (state.logsFilter === 'sent' && l.status !== 'sent') return false;
+      if (state.logsFilter === 'error' && l.status === 'sent') return false;
+      if (q) {
+        const hay = `${l.to_email || ''} ${l.subject || ''} ${l.error || ''} ${l.message_id || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    return `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Envíos recientes</h2>
+            <p>${allLogs.length} registrados · ${sentCount} enviados · ${errCount} con error</p>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" data-action="reload-logs">${ICONS.refresh} Actualizar</button>
+        </div>
+
+        <div class="toolbar">
+          <div class="toolbar-group">
+            <div class="search-wrap">
+              ${ICONS.search}
+              <input id="logs-search" class="search-input" type="search" value="${esc(state.logsQuery)}" placeholder="Buscar por destinatario o asunto…" />
+            </div>
+          </div>
+          <div class="filter-pills" role="group" aria-label="Filtrar por estado">
+            <button type="button" class="filter-pill ${state.logsFilter === 'all' ? 'active' : ''}" data-log-filter="all">Todos (${allLogs.length})</button>
+            <button type="button" class="filter-pill ${state.logsFilter === 'sent' ? 'active' : ''}" data-log-filter="sent">Enviados (${sentCount})</button>
+            <button type="button" class="filter-pill ${state.logsFilter === 'error' ? 'active' : ''}" data-log-filter="error">Errores (${errCount})</button>
+          </div>
+        </div>
+
+        <div id="logs-table-container">
+          ${renderLogsTable(filtered, allLogs.length)}
+        </div>
+      </div>
+    `;
+  }
+
+  /* --- TAB: SETTINGS --- */
+  if (state.dashTab === 'settings') {
+    return `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Parámetros de conexión SMTP</h2>
+            <p>Modifica tu servidor de salida o el nombre visible del remitente.</p>
+          </div>
+        </div>
+        <div class="card-body">
+          <form id="settings-form" style="max-width:680px">
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="set-host">Host SMTP</label>
+                <input id="set-host" name="smtpHost" type="text" required value="${esc(s.smtpHost || '')}" placeholder="mail" />
+              </div>
+              <div class="field">
+                <label for="set-port">Puerto</label>
+                <input id="set-port" name="smtpPort" type="number" required value="${esc(s.smtpPort || 587)}" />
+              </div>
+            </div>
+
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="set-user">Usuario SMTP</label>
+                <input id="set-user" name="smtpUser" type="text" required value="${esc(s.smtpUser || '')}" />
+              </div>
+              <div class="field">
+                <label for="set-pass">Nueva contraseña SMTP</label>
+                <div class="input-wrap">
+                  <input id="set-pass" name="smtpPass" type="password" autocomplete="new-password" placeholder="Dejar vacío para mantener la actual" />
+                  <button type="button" class="input-eye" data-toggle-pw="set-pass" aria-label="Mostrar contraseña">${ICONS.eye}</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="set-from-name">Nombre visible del remitente</label>
+                <input id="set-from-name" name="fromName" type="text" value="${esc(s.fromName || '')}" placeholder="Dispatch" />
+              </div>
+              <div class="field">
+                <label>Correo remitente</label>
+                <input type="text" value="${esc(s.fromEmail || '—')}" readonly />
+              </div>
+            </div>
+
+            <div class="toggle-list mb-2">
+              <label class="toggle-row" for="set-secure">
+                <span class="toggle-info">
+                  <strong>TLS implícito (puerto 465)</strong>
+                  <span>Usa conexión encriptada directa desde el inicio.</span>
+                </span>
+                <span class="switch">
+                  <input type="checkbox" id="set-secure" name="smtpSecure" ${s.smtpSecure ? 'checked' : ''} />
+                  <span class="switch-track"></span>
+                </span>
+              </label>
+
+              <label class="toggle-row" for="set-skip-verify">
+                <span class="toggle-info">
+                  <strong>Guardar sin verificar SMTP</strong>
+                  <span>Omite la prueba de conexión antes de aplicar los cambios.</span>
+                </span>
+                <span class="switch">
+                  <input type="checkbox" id="set-skip-verify" name="skipVerify" />
+                  <span class="switch-track"></span>
+                </span>
+              </label>
+            </div>
+
+            <div class="actions">
+              <button id="settings-submit" type="submit" class="btn btn-primary">${ICONS.check} Guardar cambios</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+  }
+
+  return '';
+}
+
+function renderLogsTable(filtered, totalCount) {
+  if (!filtered.length) {
+    return `
+      <div class="empty-state">
+        <div class="empty-state-ico">${ICONS.mail}</div>
+        <h3>${totalCount ? 'Sin resultados para el filtro' : 'Todavía no hay envíos registrados'}</h3>
+        <p>${totalCount
+          ? 'Prueba ajustando el texto de búsqueda o cambiando el filtro de estado.'
+          : 'Cuando envíes un correo por la API o desde la sección de prueba, aparecerá aquí.'}</p>
+        ${!totalCount ? `<button type="button" class="btn btn-soft btn-sm mt-1" data-tab="test">${ICONS.send} Enviar correo de prueba</button>` : ''}
+      </div>
+    `;
+  }
+
+  return `
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Fecha</th>
+            <th>Destinatario</th>
+            <th>Asunto</th>
+            <th>Estado</th>
+            <th>Detalle / ID</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${filtered.map((l) => {
+            const isSent = l.status === 'sent';
+            const detail = l.error || l.message_id || '—';
+            return `
+              <tr>
+                <td style="white-space:nowrap">${esc(formatDate(l.created_at))}</td>
+                <td class="mono-cell">${esc(l.to_email)}</td>
+                <td><div class="truncate-cell" title="${esc(l.subject)}">${esc(l.subject)}</div></td>
+                <td>
+                  <span class="badge ${isSent ? 'badge-ok' : 'badge-bad'}">
+                    <span class="badge-dot"></span>${isSent ? 'Enviado' : 'Error'}
+                  </span>
+                </td>
+                <td><div class="truncate-cell mono-cell" style="color:${isSent ? 'var(--muted)' : 'var(--danger)'}" title="${esc(detail)}">${esc(detail)}</div></td>
+              </tr>
+            `;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function renderDashboard() {
+  const o = state.overview || {};
+  const s = o.settings || {};
+  const activeNav = PORTAL_NAV.find((n) => n.id === state.dashTab) || PORTAL_NAV[0];
+  const adminEmail = state.admin?.email || o.admin?.email || 'admin';
+  const adminInitial = adminEmail.charAt(0).toUpperCase();
+  const activeKeysCount = (o.apiKeys || []).filter((k) => !k.revoked).length;
+
+  const navButtons = PORTAL_NAV.map((item) => {
+    const badge = item.id === 'keys' ? `<span class="nav-item-badge">${activeKeysCount}</span>` : '';
+    return `
+      <button type="button" class="nav-item ${state.dashTab === item.id ? 'active' : ''}" data-tab="${item.id}">
+        ${ICONS[item.icon]}
+        <span>${esc(item.label)}</span>
+        ${badge}
+      </button>
+    `;
+  }).join('');
+
+  app.innerHTML = `
+    <div class="portal-layout fade-in">
+      <!-- Desktop Sidebar -->
+      <aside class="portal-sidebar" aria-label="Navegación principal">
+        <div class="sidebar-brand">
+          ${renderBrand('SMTP Mail API')}
+        </div>
+
+        <div class="sidebar-section-label">Portal</div>
+        <nav class="sidebar-nav">
+          ${navButtons}
+        </nav>
+
+        <div class="sidebar-footer">
+          <div class="user-card">
+            <div class="user-avatar">${esc(adminInitial)}</div>
+            <div class="user-meta">
+              <strong title="${esc(adminEmail)}">${esc(adminEmail)}</strong>
+              <span>Administrador</span>
+            </div>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm btn-block" data-action="logout">
+            ${ICONS.logout} Cerrar sesión
+          </button>
+        </div>
+      </aside>
+
+      <!-- Main Workspace -->
+      <div class="portal-main">
+        <!-- Mobile Header & Nav -->
+        <div class="mobile-header">
+          ${renderBrand('SMTP Mail API')}
+          <button type="button" class="btn btn-secondary btn-sm" data-action="logout">${ICONS.logout} Salir</button>
+        </div>
+        <nav class="mobile-nav" aria-label="Navegación móvil">
+          ${navButtons}
+        </nav>
+
+        <!-- Workspace Header -->
+        <header class="portal-topbar">
+          <div class="portal-topbar-left">
+            <div class="portal-topbar-title">
+              <h1>${esc(activeNav.title)}</h1>
+              <p>${esc(activeNav.subtitle)}</p>
+            </div>
+          </div>
+          <div class="portal-topbar-right">
+            <span class="badge badge-ok"><span class="badge-dot"></span>Operativo</span>
+          </div>
+        </header>
+
+        <!-- Workspace Content -->
+        <main class="portal-content">
+          <section class="kpi-grid" aria-label="Resumen de infraestructura">
+            <div class="kpi-card">
+              <div class="kpi-ico">${ICONS.mail}</div>
+              <div class="kpi-meta">
+                <div class="kpi-label">Remitente</div>
+                <div class="kpi-value" title="${esc(s.fromEmail || '—')}">${esc(s.fromEmail || '—')}</div>
+              </div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-ico">${ICONS.server}</div>
+              <div class="kpi-meta">
+                <div class="kpi-label">Servidor SMTP</div>
+                <div class="kpi-value" title="${esc(s.smtpHost || '—')}:${esc(s.smtpPort || '')}">${esc(s.smtpHost || '—')}:${esc(s.smtpPort || '')}</div>
+              </div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-ico">${ICONS.globe}</div>
+              <div class="kpi-meta">
+                <div class="kpi-label">Dominio</div>
+                <div class="kpi-value" title="${esc(s.domain || '—')}">${esc(s.domain || '—')}</div>
+              </div>
+            </div>
+          </section>
+
+          ${renderPortalSection(o, s)}
+        </main>
+      </div>
+    </div>
+  `;
+
+  bindDashboard();
+}
+
+function bindDashboard() {
+  bindPasswordToggles();
+
+  app.querySelectorAll('[data-action="logout"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); } catch {}
+      state.token = '';
+      localStorage.removeItem('admin_token');
+      renderLogin();
+    });
+  });
+
+  app.querySelectorAll('[data-tab]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const nextTab = btn.dataset.tab;
+      state.dashTab = nextTab;
+      state.confirmRevokeId = null;
+      if (nextTab === 'dns' && !state.dnsBundle) await loadDns();
+      if (nextTab === 'logs') await loadLogs();
+      renderDashboard();
+    });
+  });
+
+  app.querySelectorAll('[data-lang]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.lang = btn.dataset.lang;
+      renderDashboard();
+    });
+  });
+
+  app.querySelector('[data-copy-endpoint]')?.addEventListener('click', (e) => {
+    const btn = e.currentTarget;
+    copyToClipboard(btn.dataset.copyEndpoint, btn, 'URL del endpoint copiada');
+  });
+
+  app.querySelector('[data-action="copy-code"]')?.addEventListener('click', (e) => {
+    const examples = codeExamples();
+    const raw = examples[state.lang] || examples.curl;
+    copyToClipboard(raw, e.currentTarget, 'Código copiado');
+  });
+
+  app.querySelector('[data-action="copy-key"]')?.addEventListener('click', (e) => {
+    copyToClipboard(state.apiKeyOnce, e.currentTarget, 'API key copiada');
+  });
+
+  app.querySelector('[data-action="dismiss-key"]')?.addEventListener('click', () => {
+    state.apiKeyOnce = '';
+    localStorage.removeItem('api_key_once');
+    renderDashboard();
+  });
+
+  app.querySelectorAll('[data-copy-text]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      copyToClipboard(btn.dataset.copyText, btn, 'Registro DNS copiado');
+    });
+  });
+
+  // Create API Key
+  const keyForm = document.getElementById('new-key-form');
+  keyForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(keyForm);
+    const customName = String(fd.get('name') || '').trim();
+    const submitBtn = document.getElementById('new-key-submit');
+    setBtnLoading(submitBtn, true, 'Creando…');
+    try {
+      const data = await api('/api/admin/api-keys', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: customName || `Clave ${formatDate(new Date().toISOString())}`,
+        }),
+      });
+      state.apiKeyOnce = data.apiKey;
+      localStorage.setItem('api_key_once', data.apiKey);
+      state.keyNameDraft = '';
+      await refreshOverview();
+      toast('Nueva API key creada');
+      renderDashboard();
+    } catch (err) {
+      setBtnLoading(submitBtn, false);
+      toast(err.message, 'error');
+    }
+  });
+
+  // Inline Revoke Confirmation
+  app.querySelectorAll('[data-ask-revoke]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.confirmRevokeId = Number(btn.dataset.askRevoke);
+      renderDashboard();
+    });
+  });
+
+  app.querySelectorAll('[data-cancel-revoke]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.confirmRevokeId = null;
+      renderDashboard();
+    });
+  });
+
+  app.querySelectorAll('[data-confirm-revoke]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.confirmRevoke;
+      setBtnLoading(btn, true, 'Revocando…');
+      try {
+        await api(`/api/admin/api-keys/${id}/revoke`, {
+          method: 'POST',
+          body: '{}',
+        });
+        state.confirmRevokeId = null;
+        await refreshOverview();
+        toast('Clave revocada correctamente');
+        renderDashboard();
+      } catch (err) {
+        toast(err.message, 'error');
+        renderDashboard();
+      }
+    });
+  });
+
+  // Reload DNS
+  app.querySelector('[data-action="reload-dns"]')?.addEventListener('click', async (e) => {
+    setBtnLoading(e.currentTarget, true, 'Consultando…');
+    await loadDns();
+    toast('Comprobación DNS actualizada');
+    renderDashboard();
+  });
+
+  app.querySelector('[data-action="copy-zone"]')?.addEventListener('click', (e) => {
+    const text = formatDnsZoneText(state.dnsBundle?.suggest);
+    if (text) copyToClipboard(text, e.currentTarget, 'Registros DNS copiados');
+  });
+
+  // Reload Logs
+  app.querySelector('[data-action="reload-logs"]')?.addEventListener('click', async (e) => {
+    setBtnLoading(e.currentTarget, true, 'Actualizando…');
+    await loadLogs();
+    renderDashboard();
+  });
+
+  // Logs filter & search
+  app.querySelectorAll('[data-log-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.logsFilter = btn.dataset.logFilter;
+      renderDashboard();
+    });
+  });
+
+  const logsSearch = document.getElementById('logs-search');
+  logsSearch?.addEventListener('input', () => {
+    state.logsQuery = logsSearch.value;
+    const container = document.getElementById('logs-table-container');
+    if (container) {
+      const allLogs = state.logs || [];
+      const q = state.logsQuery.trim().toLowerCase();
+      const filtered = allLogs.filter((l) => {
+        if (state.logsFilter === 'sent' && l.status !== 'sent') return false;
+        if (state.logsFilter === 'error' && l.status === 'sent') return false;
+        if (q) {
+          const hay = `${l.to_email || ''} ${l.subject || ''} ${l.error || ''} ${l.message_id || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      container.innerHTML = renderLogsTable(filtered, allLogs.length);
+    }
+  });
+
+  // Test Mail Form
+  const testForm = document.getElementById('test-form');
+  testForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const to = new FormData(testForm).get('to');
+    const btn = document.getElementById('test-submit');
+    setBtnLoading(btn, true, 'Enviando…');
+    try {
+      const res = await api('/api/mail/test', {
+        method: 'POST',
+        body: JSON.stringify({ to }),
+      });
+      state.testResult = {
+        ok: true,
+        message: `Correo de prueba enviado a ${to}.`,
+        messageId: res.messageId || null,
+      };
+      toast('Correo de prueba enviado');
+      renderDashboard();
+    } catch (err) {
+      state.testResult = {
+        ok: false,
+        message: err.message || 'Error al enviar correo de prueba',
+      };
+      toast(err.message, 'error');
+      renderDashboard();
+    }
+  });
+
+  // SMTP Settings Form
+  const settingsForm = document.getElementById('settings-form');
+  settingsForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(settingsForm);
+    const btn = document.getElementById('settings-submit');
+    setBtnLoading(btn, true, 'Guardando…');
+    try {
+      const payload = {
+        smtpHost: String(fd.get('smtpHost') || '').trim(),
+        smtpPort: Number(fd.get('smtpPort') || 587),
+        smtpSecure: Boolean(document.getElementById('set-secure')?.checked),
+        smtpUser: String(fd.get('smtpUser') || '').trim(),
+        fromName: String(fd.get('fromName') || '').trim(),
+        skipVerify: Boolean(document.getElementById('set-skip-verify')?.checked),
+      };
+      const pass = String(fd.get('smtpPass') || '');
+      if (pass) payload.smtpPass = pass;
+
+      await api('/api/admin/settings', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      await refreshOverview();
+      toast('Configuración SMTP actualizada');
+      renderDashboard();
+    } catch (err) {
+      setBtnLoading(btn, false);
+      const extra = err.data?.verify?.message ? ` (${err.data.verify.message})` : '';
+      toast(err.message + extra, 'error');
+    }
+  });
+}
+
+/* ============================================================================
+   DATA LOADERS & BOOT
+   ============================================================================ */
+async function refreshOverview() {
+  state.overview = await api('/api/admin/overview');
+}
+
+async function loadDns() {
+  try {
+    state.dnsBundle = await api('/api/admin/dns');
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+async function loadLogs() {
+  try {
+    const data = await api('/api/mail/logs');
+    state.logs = data.logs || [];
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+async function loadDashboard() {
+  try {
+    await refreshOverview();
+    state.admin = state.overview.admin;
+    renderDashboard();
+  } catch (err) {
+    if (err.status === 401) {
+      state.token = '';
+      localStorage.removeItem('admin_token');
+      renderLogin();
+      return;
+    }
+    toast(err.message, 'error');
+  }
+}
+
+async function boot() {
+  try {
+    const status = await api('/api/setup/status');
+    state.setupComplete = status.setupComplete;
+    applyDeployDefaults(status.deploy);
+
+    if (!status.setupComplete) {
+      renderWizard();
+      if (status.deploy?.coolify) {
+        runPreflight();
+      }
+      return;
+    }
+
+    if (state.token) {
+      try {
+        await api('/api/auth/session');
+        await loadDashboard();
+        return;
+      } catch {
+        state.token = '';
+        localStorage.removeItem('admin_token');
+      }
+    }
+    renderLogin();
+  } catch (err) {
+    app.innerHTML = `
+      <div class="auth-shell fade-in">
+        <div class="auth-card">
+          <div class="auth-header">
+            ${renderBrand('SMTP Mail API')}
+          </div>
+          <div class="callout danger">
+            <div class="callout-ico">${ICONS.alert}</div>
+            <div class="callout-body">
+              <h3>No se pudo conectar con la API</h3>
+              <p>${esc(err.message)}</p>
+            </div>
+          </div>
+          <button type="button" class="btn btn-primary btn-block mt-2" onclick="window.location.reload()">
+            ${ICONS.refresh} Reintentar conexión
+          </button>
+        </div>
+      </div>
+    `;
+  }
+}
+
+boot();
