@@ -862,26 +862,45 @@ function renderLogin() {
 /* ============================================================================
    SETUP WIZARD
    ============================================================================ */
+function wizardStepList() {
+  if (state.wizard.path === 'cpanel') {
+    return [
+      { id: 1, label: 'Inicio' },
+      { id: 2, label: 'cPanel' },
+      { id: 4, label: 'Remitente' },
+      { id: 5, label: 'Admin' },
+      { id: 6, label: 'Listo' },
+    ];
+  }
+  return [
+    { id: 1, label: 'Inicio' },
+    { id: 2, label: 'SMTP' },
+    { id: 3, label: 'Dominio' },
+    { id: 4, label: 'Remitente' },
+    { id: 5, label: 'Admin' },
+    { id: 6, label: 'Listo' },
+  ];
+}
+
 function renderWizardStepper() {
-  const labels = ['Inicio', 'SMTP', 'Dominio', 'Remitente', 'Admin', 'Listo'];
+  const steps = wizardStepList();
   const current = state.wizard.step;
   return `
     <div class="stepper-card">
-      <nav class="stepper" aria-label="Progreso de configuración">
-        ${labels.map((label, idx) => {
-          const n = idx + 1;
-          const isDone = n < current;
-          const isActive = n === current;
+      <nav class="stepper ${steps.length === 5 ? 'steps-5' : ''}" aria-label="Progreso de configuración">
+        ${steps.map((s, idx) => {
+          const isDone = s.id < current;
+          const isActive = s.id === current;
           const clickable = isDone && current < 6;
           return `
             <button
               type="button"
               class="step-item ${isActive ? 'active' : isDone ? 'done' : ''} ${clickable ? 'clickable' : ''}"
-              ${clickable ? `data-goto-step="${n}"` : 'disabled'}
+              ${clickable ? `data-goto-step="${s.id}"` : 'disabled'}
               aria-current="${isActive ? 'step' : 'false'}"
             >
-              <span class="step-dot">${isDone ? ICONS.check : n}</span>
-              <span class="step-label">${label}</span>
+              <span class="step-dot">${isDone ? ICONS.check : idx + 1}</span>
+              <span class="step-label">${s.label}</span>
             </button>
           `;
         }).join('')}
@@ -1023,7 +1042,10 @@ function renderWizard() {
     `;
 
     footer = wizardFooter(
-      `<button type="button" class="btn btn-secondary" data-action="enter-manual">Configurar paso a paso</button>`,
+      `<div class="actions">
+        <button type="button" class="btn btn-secondary" data-action="enter-cpanel">${ICONS.globe} Usar cPanel en su lugar</button>
+        <button type="button" class="btn btn-ghost" data-action="enter-manual">Paso a paso</button>
+      </div>`,
       `<button type="button" class="btn btn-primary" data-action="finish">${ICONS.check} Activar Dispatch ahora</button>`
     );
 
@@ -1343,8 +1365,6 @@ function renderWizard() {
 
           ${renderDnsRecordsTable(suggest)}
 
-          ${w.domain ? renderCpanelDnsCard(w.domain) : ''}
-
           ${!suggest.dkim?.found && w.path === 'coolify' ? `
             <div class="callout amber mt-2">
               <div class="callout-ico">${ICONS.key}</div>
@@ -1502,7 +1522,7 @@ function renderWizard() {
           <button type="button" class="btn btn-sm btn-copy-dark" data-action="copy-key">${ICONS.copy} Copiar clave</button>
         </div>
 
-        ${w.dnsSuggest?.records?.length ? `
+        ${w.path !== 'cpanel' && w.dnsSuggest?.records?.length ? `
           <div class="mt-3">
             ${renderDnsRecordsTable(w.dnsSuggest, { compact: true })}
           </div>
@@ -1510,16 +1530,21 @@ function renderWizard() {
       </div>
     `;
     footer = wizardFooter(
-      `<button type="button" class="btn btn-secondary" data-action="go-dashboard-dns">${ICONS.globe} Ver estado DNS</button>`,
+      w.path === 'cpanel'
+        ? `<button type="button" class="btn btn-secondary" data-action="go-dashboard-cpanel">${ICONS.mail} Abrir cPanel Mail</button>`
+        : `<button type="button" class="btn btn-secondary" data-action="go-dashboard-dns">${ICONS.globe} Ver estado DNS</button>`,
       `<button class="btn btn-primary" data-action="go-dashboard">Abrir el portal ${ICONS.arrowRight}</button>`
     );
   }
+
+  const stepsMeta = wizardStepList();
+  const displayIdx = Math.max(1, stepsMeta.findIndex((s) => s.id === w.step) + 1);
 
   app.innerHTML = `
     <div class="wizard-shell fade-in">
       <header class="wizard-topbar">
         ${renderBrand('Asistente de configuración')}
-        <div class="step-counter-pill">Paso ${w.step} de 6</div>
+        <div class="step-counter-pill">Paso ${displayIdx} de ${stepsMeta.length}</div>
       </header>
       ${renderWizardStepper()}
       <main class="wizard-frame">${body}${footer}</main>
@@ -1774,7 +1799,7 @@ function bindWizard() {
 
       if (action === 'next') {
         if (state.wizard.step === 1 && !state.wizard.path) {
-          return toast('Elige Coolify o proveedor externo', 'error');
+          return toast('Elige Coolify, cPanel o proveedor externo', 'error');
         }
         if (state.wizard.step === 2) {
           if (!state.wizard.smtpHost || !state.wizard.smtpUser) {
@@ -1782,6 +1807,13 @@ function bindWizard() {
           }
           if (!state.wizard.useEnvPass && !state.wizard.smtpPass && !state.wizard.deploy?.hasSmtpPass) {
             return toast('Indica la contraseña SMTP o activa la del entorno', 'error');
+          }
+          if (state.wizard.path === 'cpanel') {
+            const info = deriveCpanelFromEmail(state.wizard.smtpUser);
+            if (info) {
+              state.wizard.domain = info.domain;
+              state.wizard.fromLocalPart = info.local;
+            }
           }
         }
         if (state.wizard.step === 3) {
@@ -1792,6 +1824,9 @@ function bindWizard() {
           if (!state.wizard.fromLocalPart.trim()) return toast('Indica la dirección del remitente', 'error');
         }
         state.wizard.step += 1;
+        if (state.wizard.step === 3 && state.wizard.path === 'cpanel') {
+          state.wizard.step = 4;
+        }
         if (state.wizard.step === 3 && state.wizard.domain && !state.wizard.dnsSuggest) {
           await refreshDns(false);
         }
@@ -1801,6 +1836,9 @@ function bindWizard() {
 
       if (action === 'prev') {
         state.wizard.step = Math.max(1, state.wizard.step - 1);
+        if (state.wizard.step === 3 && state.wizard.path === 'cpanel') {
+          state.wizard.step = 2;
+        }
         renderWizard();
         return;
       }
@@ -1849,6 +1887,19 @@ function bindWizard() {
         return;
       }
 
+      if (action === 'enter-cpanel') {
+        state.wizard.expressMode = false;
+        state.wizard.path = 'cpanel';
+        state.wizard.provider = 'cpanel';
+        state.wizard.smtpHost = '';
+        state.wizard.smtpPort = 465;
+        state.wizard.smtpSecure = true;
+        state.wizard.useEnvPass = false;
+        state.wizard.step = 2;
+        renderWizard();
+        return;
+      }
+
       if (action === 'enter-express') {
         state.wizard.expressMode = true;
         renderWizard();
@@ -1868,6 +1919,13 @@ function bindWizard() {
 
       if (action === 'copy-key') {
         await copyToClipboard(state.apiKeyOnce, btn, 'API key copiada');
+        return;
+      }
+
+      if (action === 'go-dashboard-cpanel') {
+        state.dashTab = 'cpanel';
+        setBtnLoading(btn, true, 'Abriendo…');
+        await loadDashboard();
         return;
       }
 
@@ -1973,12 +2031,29 @@ async function finishSetup(btn) {
 const PORTAL_NAV = [
   { id: 'api', label: 'Integración API', icon: 'code', title: 'Integración API', subtitle: 'Endpoint, ejemplos listos para copiar y esquema del payload.' },
   { id: 'test', label: 'Correo de prueba', icon: 'send', title: 'Correo de prueba', subtitle: 'Valida que tu servidor SMTP entrega mensajes correctamente.' },
-  { id: 'cpanel', label: 'cPanel Mail', icon: 'mail', title: 'cPanel Mail', subtitle: 'Crea buzones, cambia contraseñas, activa DKIM y conecta correos de cPanel sin salir de aquí.' },
+  { id: 'cpanel', label: 'cPanel Mail', icon: 'mail', title: 'cPanel Mail', subtitle: 'Crea buzones, cambia contraseñas, activa DKIM y conecta correos de cPanel sin salir de aquí.', modes: ['cpanel'] },
+  { id: 'dns', label: 'Dominio y DNS', icon: 'globe', title: 'Dominio y DNS', subtitle: 'Diagnóstico anti-spam en vivo y registros DNS listos para copiar.', modes: ['coolify', 'custom'] },
   { id: 'keys', label: 'API Keys', icon: 'key', title: 'Claves de API', subtitle: 'Administra credenciales de acceso para tus aplicaciones.' },
-  { id: 'dns', label: 'Dominio y DNS', icon: 'globe', title: 'Dominio y DNS', subtitle: 'Diagnóstico anti-spam en vivo y registros DNS listos para copiar.' },
   { id: 'logs', label: 'Historial', icon: 'list', title: 'Historial de envíos', subtitle: 'Registro de correos procesados recientemente por la API.' },
-  { id: 'settings', label: 'Configuración', icon: 'sliders', title: 'Configuración SMTP', subtitle: 'Actualiza los parámetros del servidor de correo y remitente.' },
+  { id: 'settings', label: 'Configuración', icon: 'sliders', title: 'Configuración', subtitle: 'Elige tu proveedor de envío activo y ajusta sus credenciales.' },
 ];
+
+function activeProvider() {
+  const o = state.overview || {};
+  const s = o.settings || {};
+  return o.provider || s.provider || (s.smtpHost === 'mail' ? 'coolify' : o.cpanel?.connected ? 'cpanel' : 'custom');
+}
+
+function providerMeta(mode) {
+  if (mode === 'cpanel') return { label: 'cPanel Mail', short: 'cPanel · Hosting', icon: 'globe' };
+  if (mode === 'coolify') return { label: 'Coolify SMTP', short: 'Coolify · Interno', icon: 'server' };
+  return { label: 'SMTP Externo', short: 'Otro proveedor', icon: 'cloud' };
+}
+
+function visiblePortalNav() {
+  const mode = activeProvider();
+  return PORTAL_NAV.filter((item) => !item.modes || item.modes.includes(mode));
+}
 
 function renderPortalSection(o, s) {
   /* --- TAB: API --- */
@@ -2266,8 +2341,6 @@ function renderPortalSection(o, s) {
           ` : ''}
 
           ${renderDnsRecordsTable(suggest)}
-
-          ${renderCpanelDnsCard(s.domain, { allowSaved: true })}
         </div>
       </div>
     `;
@@ -2531,7 +2604,6 @@ function renderPortalSection(o, s) {
               ${domains.map((d) => `<option value="${esc(d)}" ${d === s.domain ? 'selected' : ''}>${esc(d)}</option>`).join('')}
             </select>
             <button type="button" class="btn btn-soft btn-sm" data-action="cp-enable-dkim">${ICONS.shield} Activar DKIM en cPanel</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-tab="dns">${ICONS.globe} Ir a diagnóstico anti-spam</button>
           </div>
           ${cm.dkimResult ? `
             <div class="callout ${cm.dkimResult.ok ? 'ok' : 'danger'} mt-2">
@@ -2596,61 +2668,59 @@ function renderPortalSection(o, s) {
 
   /* --- TAB: SETTINGS --- */
   if (state.dashTab === 'settings') {
-    const inferredMode =
-      state.settingsMode ||
-      (s.smtpHost === 'mail'
-        ? 'coolify'
-        : s.smtpHost === `mail.${s.domain}` && s.smtpSecure
-          ? 'cpanel'
-          : 'custom');
-    const isCpanelMode = inferredMode === 'cpanel';
-    const isCoolifyMode = inferredMode === 'coolify';
+    const mode = activeProvider();
+    const isCpanelMode = mode === 'cpanel';
+    const isCoolifyMode = mode === 'coolify';
+    const cpConnected = Boolean(o.cpanel?.connected);
 
     return `
       <div class="card">
         <div class="card-header">
           <div>
-            <h2>Conexión SMTP y remitente</h2>
-            <p>Cambia fácilmente entre tu SMTP interno de Coolify, tu correo de cPanel u otro proveedor externo.</p>
+            <h2>Proveedor de envío activo</h2>
+            <p>Solo hay uno activo a la vez. Al cambiar de modo, el menú y la configuración se adaptan automáticamente.</p>
           </div>
         </div>
         <div class="card-body">
-          <div class="mode-pills" role="group" aria-label="Modo de conexión SMTP">
+          <div class="mode-pills" role="group" aria-label="Proveedor activo">
             <button type="button" class="mode-pill ${isCoolifyMode ? 'active' : ''}" data-settings-mode="coolify">
               <div class="mode-pill-ico">${ICONS.server}</div>
               <div>
-                <strong>Coolify · Interno</strong>
-                <span>mail:587 (red Docker)</span>
+                <strong>Coolify · Interno ${isCoolifyMode ? '<span class="auto-pill">Activo</span>' : ''}</strong>
+                <span>SMTP propio en VPS (mail:587)</span>
               </div>
             </button>
             <button type="button" class="mode-pill ${isCpanelMode ? 'active' : ''}" data-settings-mode="cpanel">
               <div class="mode-pill-ico">${ICONS.globe}</div>
               <div>
-                <strong>cPanel · Hosting</strong>
-                <span>mail.tudominio.com:465 SSL</span>
+                <strong>cPanel · Hosting ${isCpanelMode ? '<span class="auto-pill">Activo</span>' : ''}</strong>
+                <span>Token + buzones de tu cPanel</span>
               </div>
             </button>
-            <button type="button" class="mode-pill ${inferredMode === 'custom' ? 'active' : ''}" data-settings-mode="custom">
+            <button type="button" class="mode-pill ${mode === 'custom' ? 'active' : ''}" data-settings-mode="custom">
               <div class="mode-pill-ico">${ICONS.cloud}</div>
               <div>
-                <strong>Otro SMTP</strong>
-                <span>Gmail, SES, SendGrid…</span>
+                <strong>Otro SMTP ${mode === 'custom' ? '<span class="auto-pill">Activo</span>' : ''}</strong>
+                <span>Gmail, SES, SendGrid, Mailgun…</span>
               </div>
             </button>
           </div>
+        </div>
+      </div>
 
-          ${isCpanelMode ? `
-            <div class="callout ok mb-2">
-              <div class="callout-ico">${ICONS.globe}</div>
-              <div class="callout-body">
-                <h3>Conexión rápida con cPanel</h3>
-                <p>Escribe tu correo de cPanel y contraseña: el host (<code>mail.tudominio.com</code>), puerto <code>465 SSL</code>, remitente y dominio se completan solos.</p>
-              </div>
+      ${isCpanelMode ? `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Configuración de cPanel</h2>
+              <p>Lo más cómodo es gestionar tus correos desde la pestaña <strong>cPanel Mail</strong> con tu API Token, o configurar un buzón manualmente abajo.</p>
             </div>
-          ` : ''}
-
-          <form id="settings-form" style="max-width:720px">
-            ${isCpanelMode ? `
+            <button type="button" class="btn btn-primary btn-sm" data-tab="cpanel">
+              ${ICONS.mail} ${cpConnected ? 'Abrir cPanel Mail' : 'Conectar con API Token'}
+            </button>
+          </div>
+          <div class="card-body">
+            <form id="settings-form" style="max-width:720px">
               <div class="form-grid-2">
                 <div class="field">
                   <label for="set-user">Correo de cPanel</label>
@@ -2664,20 +2734,93 @@ function renderPortalSection(o, s) {
                   </div>
                 </div>
               </div>
-            ` : ''}
 
-            <div class="form-grid-2">
-              <div class="field">
-                <label for="set-host">Host SMTP</label>
-                <input id="set-host" name="smtpHost" type="text" required value="${esc(isCoolifyMode ? 'mail' : (s.smtpHost || ''))}" placeholder="${isCpanelMode ? 'mail.tudominio.com' : 'mail'}" />
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="set-host">Host SMTP de cPanel</label>
+                  <input id="set-host" name="smtpHost" type="text" required value="${esc(s.smtpHost === 'mail' ? (s.domain ? `mail.${s.domain}` : '') : (s.smtpHost || ''))}" placeholder="mail.tudominio.com" />
+                </div>
+                <div class="field">
+                  <label for="set-port">Puerto</label>
+                  <input id="set-port" name="smtpPort" type="number" required value="${esc(s.smtpHost === 'mail' ? 465 : (s.smtpPort || 465))}" />
+                </div>
               </div>
-              <div class="field">
-                <label for="set-port">Puerto</label>
-                <input id="set-port" name="smtpPort" type="number" required value="${esc(isCpanelMode ? 465 : isCoolifyMode ? 587 : (s.smtpPort || 587))}" />
+
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="set-from-email">Correo remitente</label>
+                  <input id="set-from-email" name="fromEmail" type="email" required value="${esc(s.fromEmail || '')}" placeholder="noreply@tudominio.com" />
+                </div>
+                <div class="field">
+                  <label for="set-from-name">Nombre visible</label>
+                  <input id="set-from-name" name="fromName" type="text" value="${esc(s.fromName || '')}" placeholder="Mi Empresa" />
+                </div>
               </div>
+
+              <div class="toggle-list mb-2">
+                <label class="toggle-row" for="set-secure">
+                  <span class="toggle-info">
+                    <strong>TLS implícito (puerto 465 · estándar de cPanel)</strong>
+                    <span>Usa conexión encriptada directa desde el inicio.</span>
+                  </span>
+                  <span class="switch">
+                    <input type="checkbox" id="set-secure" name="smtpSecure" ${(s.smtpHost === 'mail' ? true : s.smtpSecure) ? 'checked' : ''} />
+                    <span class="switch-track"></span>
+                  </span>
+                </label>
+
+                <label class="toggle-row" for="set-skip-verify">
+                  <span class="toggle-info">
+                    <strong>Guardar sin verificar SMTP</strong>
+                    <span>Omite la prueba de conexión antes de aplicar los cambios.</span>
+                  </span>
+                  <span class="switch">
+                    <input type="checkbox" id="set-skip-verify" name="skipVerify" />
+                    <span class="switch-track"></span>
+                  </span>
+                </label>
+              </div>
+
+              ${state.settingsVerify ? `
+                <div class="callout ${state.settingsVerify.ok ? 'ok' : 'danger'} mb-2">
+                  <div class="callout-ico">${state.settingsVerify.ok ? ICONS.checkCircle : ICONS.alert}</div>
+                  <div class="callout-body">
+                    <h3>${state.settingsVerify.ok ? 'Conexión verificada' : 'Error de conexión SMTP'}</h3>
+                    <p>${esc(state.settingsVerify.message)}</p>
+                  </div>
+                </div>
+              ` : ''}
+
+              <div class="actions">
+                <button type="button" id="settings-verify-btn" class="btn btn-soft">${ICONS.plug} Probar conexión</button>
+                <button id="settings-submit" type="submit" class="btn btn-primary">${ICONS.check} Guardar cambios</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ` : `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>${isCoolifyMode ? 'SMTP interno de Coolify' : 'Parámetros SMTP externo'}</h2>
+              <p>${isCoolifyMode
+                ? 'Conectado por red interna Docker al servicio mail:587.'
+                : 'Configura los datos de tu servidor SMTP externo.'}</p>
             </div>
+          </div>
+          <div class="card-body">
+            <form id="settings-form" style="max-width:720px">
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="set-host">Host SMTP</label>
+                  <input id="set-host" name="smtpHost" type="text" required value="${esc(isCoolifyMode ? 'mail' : (s.smtpHost === 'mail' ? '' : (s.smtpHost || '')))}" ${isCoolifyMode ? 'readonly' : ''} placeholder="${isCoolifyMode ? 'mail' : 'smtp.proveedor.com'}" />
+                </div>
+                <div class="field">
+                  <label for="set-port">Puerto</label>
+                  <input id="set-port" name="smtpPort" type="number" required value="${esc(isCoolifyMode ? 587 : (s.smtpPort || 587))}" ${isCoolifyMode ? 'readonly' : ''} />
+                </div>
+              </div>
 
-            ${!isCpanelMode ? `
               <div class="form-grid-2">
                 <div class="field">
                   <label for="set-user">Usuario SMTP</label>
@@ -2691,60 +2834,62 @@ function renderPortalSection(o, s) {
                   </div>
                 </div>
               </div>
-            ` : ''}
 
-            <div class="form-grid-2">
-              <div class="field">
-                <label for="set-from-email">Correo remitente</label>
-                <input id="set-from-email" name="fromEmail" type="email" required value="${esc(s.fromEmail || '')}" placeholder="noreply@tudominio.com" />
-              </div>
-              <div class="field">
-                <label for="set-from-name">Nombre visible</label>
-                <input id="set-from-name" name="fromName" type="text" value="${esc(s.fromName || '')}" placeholder="Dispatch" />
-              </div>
-            </div>
-
-            <div class="toggle-list mb-2">
-              <label class="toggle-row" for="set-secure">
-                <span class="toggle-info">
-                  <strong>TLS implícito (puerto 465 · estándar de cPanel)</strong>
-                  <span>Usa conexión encriptada directa desde el inicio.</span>
-                </span>
-                <span class="switch">
-                  <input type="checkbox" id="set-secure" name="smtpSecure" ${(isCpanelMode ? true : isCoolifyMode ? false : s.smtpSecure) ? 'checked' : ''} />
-                  <span class="switch-track"></span>
-                </span>
-              </label>
-
-              <label class="toggle-row" for="set-skip-verify">
-                <span class="toggle-info">
-                  <strong>Guardar sin verificar SMTP</strong>
-                  <span>Omite la prueba de conexión antes de aplicar los cambios.</span>
-                </span>
-                <span class="switch">
-                  <input type="checkbox" id="set-skip-verify" name="skipVerify" />
-                  <span class="switch-track"></span>
-                </span>
-              </label>
-            </div>
-
-            ${state.settingsVerify ? `
-              <div class="callout ${state.settingsVerify.ok ? 'ok' : 'danger'} mb-2">
-                <div class="callout-ico">${state.settingsVerify.ok ? ICONS.checkCircle : ICONS.alert}</div>
-                <div class="callout-body">
-                  <h3>${state.settingsVerify.ok ? 'Conexión verificada' : 'Error de conexión SMTP'}</h3>
-                  <p>${esc(state.settingsVerify.message)}</p>
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="set-from-email">Correo remitente</label>
+                  <input id="set-from-email" name="fromEmail" type="email" required value="${esc(s.fromEmail || '')}" placeholder="noreply@tudominio.com" />
+                </div>
+                <div class="field">
+                  <label for="set-from-name">Nombre visible</label>
+                  <input id="set-from-name" name="fromName" type="text" value="${esc(s.fromName || '')}" placeholder="Dispatch" />
                 </div>
               </div>
-            ` : ''}
 
-            <div class="actions">
-              <button type="button" id="settings-verify-btn" class="btn btn-soft">${ICONS.plug} Probar conexión</button>
-              <button id="settings-submit" type="submit" class="btn btn-primary">${ICONS.check} Guardar cambios</button>
-            </div>
-          </form>
+              <div class="toggle-list mb-2">
+                ${!isCoolifyMode ? `
+                  <label class="toggle-row" for="set-secure">
+                    <span class="toggle-info">
+                      <strong>TLS implícito (puerto 465)</strong>
+                      <span>Actívalo solo si tu servidor usa SMTPS directo en el puerto 465.</span>
+                    </span>
+                    <span class="switch">
+                      <input type="checkbox" id="set-secure" name="smtpSecure" ${s.smtpSecure ? 'checked' : ''} />
+                      <span class="switch-track"></span>
+                    </span>
+                  </label>
+                ` : '<input type="checkbox" id="set-secure" name="smtpSecure" style="display:none" />'}
+
+                <label class="toggle-row" for="set-skip-verify">
+                  <span class="toggle-info">
+                    <strong>Guardar sin verificar SMTP</strong>
+                    <span>Omite la prueba de conexión antes de aplicar los cambios.</span>
+                  </span>
+                  <span class="switch">
+                    <input type="checkbox" id="set-skip-verify" name="skipVerify" />
+                    <span class="switch-track"></span>
+                  </span>
+                </label>
+              </div>
+
+              ${state.settingsVerify ? `
+                <div class="callout ${state.settingsVerify.ok ? 'ok' : 'danger'} mb-2">
+                  <div class="callout-ico">${state.settingsVerify.ok ? ICONS.checkCircle : ICONS.alert}</div>
+                  <div class="callout-body">
+                    <h3>${state.settingsVerify.ok ? 'Conexión verificada' : 'Error de conexión SMTP'}</h3>
+                    <p>${esc(state.settingsVerify.message)}</p>
+                  </div>
+                </div>
+              ` : ''}
+
+              <div class="actions">
+                <button type="button" id="settings-verify-btn" class="btn btn-soft">${ICONS.plug} Probar conexión</button>
+                <button id="settings-submit" type="submit" class="btn btn-primary">${ICONS.check} Guardar cambios</button>
+              </div>
+            </form>
+          </div>
         </div>
-      </div>
+      `}
     `;
   }
 
@@ -2804,14 +2949,20 @@ function renderLogsTable(filtered, totalCount) {
 function renderDashboard() {
   const o = state.overview || {};
   const s = o.settings || {};
-  const activeNav = PORTAL_NAV.find((n) => n.id === state.dashTab) || PORTAL_NAV[0];
+  const mode = activeProvider();
+  const modeInfo = providerMeta(mode);
+  const navItems = visiblePortalNav();
+  if (!navItems.some((n) => n.id === state.dashTab)) {
+    state.dashTab = navItems[0].id;
+  }
+  const activeNav = navItems.find((n) => n.id === state.dashTab) || navItems[0];
   const adminEmail = state.admin?.email || o.admin?.email || 'admin';
   const adminInitial = adminEmail.charAt(0).toUpperCase();
   const activeKeysCount = (o.apiKeys || []).filter((k) => !k.revoked).length;
 
-  const dnsScore = state.dnsBundle?.check?.deliverability?.score || null;
+  const dnsScore = mode !== 'cpanel' ? (state.dnsBundle?.check?.deliverability?.score || null) : null;
 
-  const navButtons = PORTAL_NAV.map((item) => {
+  const navButtons = navItems.map((item) => {
     let badge = '';
     if (item.id === 'keys') {
       badge = `<span class="nav-item-badge">${activeKeysCount}</span>`;
@@ -2837,6 +2988,14 @@ function renderDashboard() {
       <aside class="portal-sidebar" aria-label="Navegación principal">
         <div class="sidebar-brand">
           ${renderBrand('SMTP Mail API')}
+        </div>
+
+        <div class="sidebar-mode-card">
+          <div class="sidebar-mode-info">
+            <span>Modo activo</span>
+            <strong>${ICONS[modeInfo.icon]} ${esc(modeInfo.label)}</strong>
+          </div>
+          <button type="button" class="sidebar-mode-btn" data-tab="settings">Cambiar</button>
         </div>
 
         <div class="sidebar-section-label">Portal</div>
@@ -3379,18 +3538,36 @@ function bindDashboard() {
     }
   });
 
-  // Settings mode pills (Coolify / cPanel / Custom)
+  // Switch active provider mode (persisted — only one mode active at a time)
   app.querySelectorAll('[data-settings-mode]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.settingsMode = btn.dataset.settingsMode;
-      state.settingsVerify = null;
-      renderDashboard();
+    btn.addEventListener('click', async () => {
+      const nextMode = btn.dataset.settingsMode;
+      if (nextMode === activeProvider()) return;
+      try {
+        await api('/api/admin/mode', {
+          method: 'POST',
+          body: JSON.stringify({ provider: nextMode }),
+        });
+        state.settingsMode = nextMode;
+        state.settingsVerify = null;
+        if (state.overview) {
+          state.overview.provider = nextMode;
+          if (state.overview.settings) state.overview.settings.provider = nextMode;
+        }
+        toast(`Modo activo cambiado a ${providerMeta(nextMode).label}`);
+        renderDashboard();
+        if (nextMode !== 'cpanel' && !state.dnsBundle) {
+          loadDns({ silent: true }).then(() => renderDashboard());
+        }
+      } catch (err) {
+        toast(err.message, 'error');
+      }
     });
   });
 
   // Live autofill when typing cPanel email in Settings
   const setUserInput = document.getElementById('set-user');
-  if (setUserInput && state.settingsMode === 'cpanel') {
+  if (setUserInput && activeProvider() === 'cpanel') {
     setUserInput.addEventListener('input', () => {
       const info = deriveCpanelFromEmail(setUserInput.value);
       if (!info) return;
@@ -3444,7 +3621,9 @@ function bindDashboard() {
     setBtnLoading(btn, true, 'Guardando…');
     try {
       const fromEmail = String(fd.get('fromEmail') || '').trim();
+      const mode = activeProvider();
       const payload = {
+        provider: mode,
         smtpHost: String(fd.get('smtpHost') || '').trim(),
         smtpPort: Number(fd.get('smtpPort') || 587),
         smtpSecure: Boolean(document.getElementById('set-secure')?.checked),
@@ -3463,7 +3642,9 @@ function bindDashboard() {
       state.settingsVerify = null;
       state.dnsBundle = null;
       await refreshOverview();
-      loadDns({ silent: true }).then(() => renderDashboard());
+      if (activeProvider() !== 'cpanel') {
+        loadDns({ silent: true }).then(() => renderDashboard());
+      }
       toast('Configuración SMTP actualizada');
       renderDashboard();
     } catch (err) {
@@ -3519,7 +3700,7 @@ async function loadDashboard() {
     await refreshOverview();
     state.admin = state.overview.admin;
     renderDashboard();
-    if (!state.dnsBundle) {
+    if (activeProvider() !== 'cpanel' && !state.dnsBundle) {
       loadDns({ silent: true }).then(() => {
         const activeTag = document.activeElement?.tagName;
         if (state.overview && activeTag !== 'INPUT' && activeTag !== 'TEXTAREA') {

@@ -34,7 +34,7 @@ async function runAutoBootstrap() {
       const passwordHash = await bcrypt.hash(adminPassword, 12);
       createUser(adminEmail, passwordHash);
     }
-    saveSettings(envSmtp);
+    saveSettings({ provider: 'coolify', ...envSmtp });
     const apiKey = generateApiKey();
     createApiKey('Clave inicial (auto-bootstrap)', apiKey.hash, apiKey.prefix);
     markSetupComplete();

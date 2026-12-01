@@ -83,13 +83,27 @@ async function buildAdminDnsBundle(settings) {
   return { suggest, check };
 }
 
+function inferProvider(settings) {
+  if (!settings) return 'coolify';
+  if (settings.provider && ['coolify', 'cpanel', 'custom'].includes(settings.provider)) {
+    return settings.provider;
+  }
+  if (settings.smtp_host === 'mail') return 'coolify';
+  const cp = getCpanelConfig();
+  if (cp?.token) return 'cpanel';
+  return 'custom';
+}
+
 router.get('/overview', (req, res) => {
   const settings = getSettings();
   const keys = listApiKeys();
+  const provider = inferProvider(settings);
   res.json({
     admin: { email: req.admin.email },
+    provider,
     settings: settings
       ? {
+          provider,
           smtpHost: settings.smtp_host,
           smtpPort: settings.smtp_port,
           smtpSecure: Boolean(settings.smtp_secure),
@@ -103,6 +117,25 @@ router.get('/overview', (req, res) => {
     apiKeys: keys,
     publicUrl: resolvePublicUrl() || `${req.protocol}://${req.get('host')}`,
   });
+});
+
+router.post('/mode', (req, res) => {
+  const schema = z.object({
+    provider: z.enum(['coolify', 'cpanel', 'custom']),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Modo inválido (usa coolify, cpanel o custom)' });
+  }
+  const current = getSettings();
+  if (!current) {
+    return res.status(400).json({ error: 'Sin configuración base' });
+  }
+  saveSettings({
+    ...current,
+    provider: parsed.data.provider,
+  });
+  res.json({ ok: true, provider: parsed.data.provider });
 });
 
 router.get('/api-keys', (_req, res) => {
@@ -242,6 +275,7 @@ router.post('/cpanel/mail/create', async (req, res) => {
       const clientCfg = await getCpanelClientSettings({ ...creds, email: created.email });
       const current = getSettings();
       saveSettings({
+        provider: 'cpanel',
         smtp_host: clientCfg.smtpHost,
         smtp_port: clientCfg.smtpPort,
         smtp_secure: clientCfg.smtpSecure ? 1 : 0,
@@ -327,6 +361,7 @@ router.post('/cpanel/mail/use-smtp', async (req, res) => {
     const current = getSettings();
 
     const next = {
+      provider: 'cpanel',
       smtp_host: clientCfg.smtpHost,
       smtp_port: clientCfg.smtpPort,
       smtp_secure: clientCfg.smtpSecure ? 1 : 0,
@@ -434,6 +469,7 @@ router.post('/verify-smtp', async (req, res) => {
 
 router.post('/settings', async (req, res) => {
   const schema = z.object({
+    provider: z.enum(['coolify', 'cpanel', 'custom']).optional(),
     smtpHost: z.string().min(1),
     smtpPort: z.coerce.number().int(),
     smtpSecure: z.boolean().optional().default(false),
@@ -458,8 +494,10 @@ router.post('/settings', async (req, res) => {
   const smtpPass = parsed.data.smtpPass || current.smtp_pass;
   const fromEmail = (parsed.data.fromEmail || current.from_email).trim().toLowerCase();
   const domain = extractDomain(parsed.data.domain || fromEmail || current.domain) || current.domain;
+  const provider = parsed.data.provider || inferProvider(current);
 
   const next = {
+    provider,
     smtp_host: parsed.data.smtpHost.trim(),
     smtp_port: parsed.data.smtpPort,
     smtp_secure: parsed.data.smtpSecure ? 1 : 0,

@@ -275,6 +275,7 @@ router.post('/complete', async (req, res) => {
   const user = createUser(data.adminEmail.toLowerCase(), passwordHash);
 
   saveSettings({
+    provider: data.provider || (smtpHost === 'mail' ? 'coolify' : 'custom'),
     smtp_host: smtpHost,
     smtp_port: data.smtpPort,
     smtp_secure: data.smtpSecure ? 1 : 0,
