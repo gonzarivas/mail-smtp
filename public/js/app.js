@@ -31,6 +31,7 @@ const state = {
   },
   dashTab: 'api',
   lang: 'curl',
+  authStyle: 'bearer', // bearer | apikey
   dnsBundle: null,
   logs: [],
   logsFilter: 'all', // all | sent | error
@@ -275,11 +276,23 @@ function codeExamples() {
   const base = publicBase();
   const key = state.apiKeyOnce || 'sm_TU_API_KEY';
   const from = state.overview?.settings?.fromEmail || fromEmailPreview();
+  const isBearer = state.authStyle !== 'apikey';
+
+  const curlAuth = isBearer ? `Authorization: Bearer ${key}` : `X-API-Key: ${key}`;
+  const jsAuth = isBearer ? `"Authorization": "Bearer ${key}"` : `"X-API-Key": "${key}"`;
+  const envAuth = isBearer
+    ? `"Authorization": \`Bearer \${process.env.DISPATCH_API_KEY}\``
+    : `"X-API-Key": process.env.DISPATCH_API_KEY`;
+  const pyAuth = isBearer ? `"Authorization": "Bearer ${key}"` : `"X-API-Key": "${key}"`;
+  const phpAuth = isBearer ? `"Authorization: Bearer ${key}"` : `"X-API-Key: ${key}"`;
+  const csAuth = isBearer
+    ? `client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "${key}");`
+    : `client.DefaultRequestHeaders.Add("X-API-Key", "${key}");`;
 
   return {
     curl: `curl -X POST "${base}/api/mail/send" \\
   -H "Content-Type: application/json" \\
-  -H "X-API-Key: ${key}" \\
+  -H "${curlAuth}" \\
   -d '{
     "to": "destino@ejemplo.com",
     "subject": "Hola desde Dispatch",
@@ -291,7 +304,7 @@ function codeExamples() {
   method: "POST",
   headers: {
     "Content-Type": "application/json",
-    "X-API-Key": "${key}"
+    ${jsAuth}
   },
   body: JSON.stringify({
     to: "destino@ejemplo.com",
@@ -310,7 +323,7 @@ export async function sendWelcomeEmail(to) {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "X-API-Key": process.env.DISPATCH_API_KEY
+      ${envAuth}
     },
     body: JSON.stringify({
       to,
@@ -332,7 +345,7 @@ const res = await fetch("${base}/api/mail/send", {
   method: "POST",
   headers: {
     "Content-Type": "application/json",
-    "X-API-Key": process.env.DISPATCH_API_KEY
+    ${envAuth}
   },
   body: JSON.stringify({
     to: "destino@ejemplo.com",
@@ -349,7 +362,7 @@ console.log(await res.json());`,
 url = "${base}/api/mail/send"
 headers = {
     "Content-Type": "application/json",
-    "X-API-Key": "${key}"
+    ${pyAuth}
 }
 payload = {
     "to": "destino@ejemplo.com",
@@ -374,7 +387,7 @@ curl_setopt_array($ch, [
   CURLOPT_POST => true,
   CURLOPT_HTTPHEADER => [
     "Content-Type: application/json",
-    "X-API-Key: ${key}"
+    ${phpAuth}
   ],
   CURLOPT_POSTFIELDS => $payload,
   CURLOPT_RETURNTRANSFER => true
@@ -387,7 +400,7 @@ echo $response;`,
 using System.Text.Json;
 
 var client = new HttpClient();
-client.DefaultRequestHeaders.Add("X-API-Key", "${key}");
+${csAuth}
 
 var payload = new {
   to = "destino@ejemplo.com",
@@ -1513,7 +1526,7 @@ function renderWizard() {
           <div class="callout-ico">${ICONS.key}</div>
           <div class="callout-body">
             <h3>Guarda tu API Key principal ahora</h3>
-            <p>Por seguridad, esta clave completa solo se muestra una vez. Úsala en el header <code>X-API-Key</code> de tus peticiones.</p>
+            <p>Por seguridad, esta clave completa solo se muestra una vez. Úsala en <code>Authorization: Bearer &lt;key&gt;</code> o en <code>X-API-Key</code>.</p>
           </div>
         </div>
 
@@ -2067,7 +2080,11 @@ function renderPortalSection(o, s) {
         <div class="card-header">
           <div>
             <h2>Endpoint de envío</h2>
-            <p>Envía correos transaccionales con una sola petición HTTP autenticada con <code>X-API-Key</code>.</p>
+            <p>Acepta autenticación con <code>Authorization: Bearer &lt;key&gt;</code> o <code>X-API-Key: &lt;key&gt;</code>.</p>
+          </div>
+          <div class="filter-pills" role="group" aria-label="Formato de autenticación">
+            <button type="button" class="filter-pill ${state.authStyle !== 'apikey' ? 'active' : ''}" data-auth-style="bearer">Bearer Token</button>
+            <button type="button" class="filter-pill ${state.authStyle === 'apikey' ? 'active' : ''}" data-auth-style="apikey">X-API-Key</button>
           </div>
         </div>
         <div class="card-body">
@@ -3121,6 +3138,13 @@ function bindDashboard() {
   app.querySelectorAll('[data-lang]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.lang = btn.dataset.lang;
+      renderDashboard();
+    });
+  });
+
+  app.querySelectorAll('[data-auth-style]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.authStyle = btn.dataset.authStyle;
       renderDashboard();
     });
   });

@@ -52,7 +52,8 @@ ADMIN_PASSWORD=UnaClaveSegura123!
 ```http
 POST /api/mail/send
 Content-Type: application/json
-X-API-Key: sm_...
+Authorization: Bearer sm_...
+# (también acepta X-API-Key: sm_...)
 ```
 
 ```json
