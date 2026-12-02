@@ -28,8 +28,16 @@ const state = {
     expressMode: false,
     preflight: null,
     preflightLoading: false,
+    dashboardUrl: '',
+    apiUrl: '',
+    cpanelMode: 'token', // token | manual
+    cpanelUrl: '',
+    cpanelUser: '',
+    cpanelToken: '',
+    cpanelSelfSigned: false,
   },
   dashTab: 'api',
+  addingProvider: false,
   apiOp: 'send',
   lang: 'curl',
   authStyle: 'bearer', // bearer | apikey
@@ -1601,43 +1609,81 @@ function renderWizard() {
         `}
 
         ${isCpanel ? `
-          <div class="form-grid-2">
-            <div class="field">
-              <label for="smtpUser">Correo de cPanel</label>
-              <input id="smtpUser" type="email" value="${esc(w.smtpUser)}" autocomplete="off" placeholder="noreply@tudominio.com" />
-              <span class="field-hint">Al escribirlo se rellena automáticamente <code>mail.tudominio.com</code>.</span>
-            </div>
-            <div class="field">
-              <label for="smtpPass">Contraseña del buzón</label>
-              <div class="input-wrap">
-                <input id="smtpPass" type="password" value="${esc(w.smtpPass)}" placeholder="Contraseña del correo en cPanel" autocomplete="new-password" />
-                <button type="button" class="input-eye" data-toggle-pw="smtpPass" aria-label="Mostrar contraseña">${ICONS.eye}</button>
-              </div>
-            </div>
+          <div class="filter-pills mb-2" role="group" aria-label="Método de conexión cPanel">
+            <button type="button" class="filter-pill ${w.cpanelMode !== 'manual' ? 'active' : ''}" data-wiz-cpanel-mode="token">Con API Token (Automático)</button>
+            <button type="button" class="filter-pill ${w.cpanelMode === 'manual' ? 'active' : ''}" data-wiz-cpanel-mode="manual">SMTP manual</button>
           </div>
 
-          <div class="field">
-            <label>Seguridad y puerto de cPanel</label>
-            <div class="port-pills">
-              <button type="button" class="port-pill ${Number(w.smtpPort) === 465 && w.smtpSecure ? 'active' : ''}" data-cpanel-port="465">Puerto 465 · SSL/TLS (Recomendado cPanel)</button>
-              <button type="button" class="port-pill ${Number(w.smtpPort) === 587 && !w.smtpSecure ? 'active' : ''}" data-cpanel-port="587">Puerto 587 · STARTTLS</button>
-            </div>
-          </div>
-
-          <div class="form-grid-2">
+          ${w.cpanelMode !== 'manual' ? `
             <div class="field">
-              <div class="field-head">
-                <label for="smtpHost">Servidor saliente (Host SMTP)</label>
-                <span class="field-tag">Auto</span>
+              <label for="wizCpanelUrl">URL o IP del servidor cPanel</label>
+              <input id="wizCpanelUrl" type="text" value="${esc(w.cpanelUrl)}" placeholder="https://servidor.tuhosting.com:2083 o https://IP:2083" />
+              <span class="field-hint">Al finalizar se importarán automáticamente tus dominios y se configurará <code>sistema@dominio</code> sin pedir contraseñas.</span>
+            </div>
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="wizCpanelUser">Usuario de cPanel</label>
+                <input id="wizCpanelUser" type="text" value="${esc(w.cpanelUser)}" autocomplete="off" placeholder="usuario_cpanel" />
               </div>
-              <input id="smtpHost" type="text" value="${esc(w.smtpHost)}" placeholder="mail.tudominio.com" />
+              <div class="field">
+                <label for="wizCpanelToken">API Token de cPanel</label>
+                <div class="input-wrap">
+                  <input id="wizCpanelToken" type="password" value="${esc(w.cpanelToken)}" autocomplete="new-password" placeholder="Pega tu API Token" />
+                  <button type="button" class="input-eye" data-toggle-pw="wizCpanelToken" aria-label="Mostrar token">${ICONS.eye}</button>
+                </div>
+              </div>
             </div>
+            <div class="toggle-list mt-1">
+              <label class="toggle-row" for="wizCpanelSelfSigned">
+                <span class="toggle-info">
+                  <strong>Permitir SSL autofirmado / acceso por IP</strong>
+                  <span>Actívalo si conectas usando la IP directa del servidor cPanel.</span>
+                </span>
+                <span class="switch">
+                  <input type="checkbox" id="wizCpanelSelfSigned" ${w.cpanelSelfSigned ? 'checked' : ''} />
+                  <span class="switch-track"></span>
+                </span>
+              </label>
+            </div>
+          ` : `
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="smtpUser">Correo de cPanel</label>
+                <input id="smtpUser" type="email" value="${esc(w.smtpUser)}" autocomplete="off" placeholder="noreply@tudominio.com" />
+                <span class="field-hint">Al escribirlo se rellena automáticamente <code>mail.tudominio.com</code>.</span>
+              </div>
+              <div class="field">
+                <label for="smtpPass">Contraseña del buzón</label>
+                <div class="input-wrap">
+                  <input id="smtpPass" type="password" value="${esc(w.smtpPass)}" placeholder="Contraseña del correo en cPanel" autocomplete="new-password" />
+                  <button type="button" class="input-eye" data-toggle-pw="smtpPass" aria-label="Mostrar contraseña">${ICONS.eye}</button>
+                </div>
+              </div>
+            </div>
+
             <div class="field">
-              <label for="smtpPort">Puerto</label>
-              <input id="smtpPort" type="number" value="${esc(w.smtpPort || 465)}" />
+              <label>Seguridad y puerto de cPanel</label>
+              <div class="port-pills">
+                <button type="button" class="port-pill ${Number(w.smtpPort) === 465 && w.smtpSecure ? 'active' : ''}" data-cpanel-port="465">Puerto 465 · SSL/TLS (Recomendado cPanel)</button>
+                <button type="button" class="port-pill ${Number(w.smtpPort) === 587 && !w.smtpSecure ? 'active' : ''}" data-cpanel-port="587">Puerto 587 · STARTTLS</button>
+              </div>
             </div>
-          </div>
-          <input type="checkbox" id="smtpSecure" ${w.smtpSecure ? 'checked' : ''} style="display:none" />
+
+            <div class="form-grid-2">
+              <div class="field">
+                <div class="field-head">
+                  <label for="smtpHost">Servidor saliente (Host SMTP)</label>
+                  <span class="field-tag">Auto</span>
+                </div>
+                <input id="smtpHost" type="text" value="${esc(w.smtpHost)}" placeholder="mail.tudominio.com" />
+              </div>
+              <div class="field">
+                <label for="smtpPort">Puerto</label>
+                <input id="smtpPort" type="number" value="${esc(w.smtpPort || 465)}" />
+              </div>
+            </div>
+            <input type="checkbox" id="smtpSecure" ${w.smtpSecure ? 'checked' : ''} style="display:none" />
+          `}
         ` : `
           <div class="form-grid-2">
             <div class="field">
@@ -1875,6 +1921,19 @@ function renderWizard() {
           </div>
         </div>
 
+        <div class="form-grid-2 mt-2">
+          <div class="field">
+            <label for="wizDashboardUrl">URL del Dashboard (opcional)</label>
+            <input id="wizDashboardUrl" type="url" value="${esc(w.dashboardUrl)}" placeholder="https://tudominio.com" />
+            <span class="field-hint">Dominio donde abrirás este panel web.</span>
+          </div>
+          <div class="field">
+            <label for="wizApiUrl">URL exclusiva de la API (opcional)</label>
+            <input id="wizApiUrl" type="url" value="${esc(w.apiUrl)}" placeholder="https://api.tudominio.com" />
+            <span class="field-hint">Si es distinta a la del Dashboard, ocultará el panel web y solo responderá <code>/api/*</code>.</span>
+          </div>
+        </div>
+
         <div class="toggle-list mt-2">
           <label class="toggle-row" for="skipVerify">
             <span class="toggle-info">
@@ -1965,6 +2024,16 @@ function readWizardFields() {
     if (document.getElementById('useEnvPass')) {
       w.useEnvPass = checked('useEnvPass');
     }
+  }
+  if (document.getElementById('wizCpanelUrl')) {
+    w.cpanelUrl = val('wizCpanelUrl') || '';
+    w.cpanelUser = val('wizCpanelUser') || '';
+    w.cpanelToken = val('wizCpanelToken') || '';
+    w.cpanelSelfSigned = checked('wizCpanelSelfSigned');
+  }
+  if (document.getElementById('wizDashboardUrl')) {
+    w.dashboardUrl = val('wizDashboardUrl') || '';
+    w.apiUrl = val('wizApiUrl') || '';
   }
   if (document.getElementById('domain')) w.domain = val('domain') || '';
   if (document.getElementById('fromLocalPart')) {
@@ -2102,6 +2171,14 @@ function bindWizard() {
   }
 
   // Port pills for cPanel in Wizard Step 2
+  app.querySelectorAll('[data-wiz-cpanel-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      readWizardFields();
+      state.wizard.cpanelMode = btn.dataset.wizCpanelMode;
+      renderWizard();
+    });
+  });
+
   app.querySelectorAll('[data-cpanel-port]').forEach((btn) => {
     btn.addEventListener('click', () => {
       readWizardFields();
@@ -2198,6 +2275,15 @@ function bindWizard() {
           return toast('Elige Coolify, cPanel o proveedor externo', 'error');
         }
         if (state.wizard.step === 2) {
+          if (state.wizard.path === 'cpanel' && state.wizard.cpanelMode !== 'manual') {
+            if (!state.wizard.cpanelUrl || !state.wizard.cpanelUser || !state.wizard.cpanelToken) {
+              return toast('Completa URL de cPanel, usuario y API Token', 'error');
+            }
+            state.wizard.provider = 'cpanel';
+            state.wizard.step = 5;
+            renderWizard();
+            return;
+          }
           if (!state.wizard.smtpHost || !state.wizard.smtpUser) {
             return toast('Completa el host y el usuario SMTP', 'error');
           }
@@ -2396,6 +2482,14 @@ async function finishSetup(btn) {
         fromLocalPart: w.fromLocalPart,
         fromName: w.fromName,
         skipVerify: w.skipVerify,
+        dashboardUrl: w.dashboardUrl,
+        apiUrl: w.apiUrl,
+        ...(w.path === 'cpanel' && w.cpanelMode !== 'manual' ? {
+          cpanelUrl: w.cpanelUrl,
+          cpanelUser: w.cpanelUser,
+          cpanelToken: w.cpanelToken,
+          allowSelfSigned: w.cpanelSelfSigned,
+        } : {}),
       }),
     });
     state.setupComplete = true;
@@ -3271,33 +3365,73 @@ function renderPortalSection(o, s) {
         <div class="card-header">
           <div>
             <h2>Proveedor de envío activo</h2>
-            <p>Solo hay uno activo a la vez. Al cambiar de modo, el menú y la configuración se adaptan automáticamente.</p>
+            <p>Solo ves los proveedores que hayas configurado. Puedes agregar otro para alternar entre ellos cuando quieras.</p>
           </div>
+          ${(() => {
+            const configured = Array.isArray(o.configuredProviders) && o.configuredProviders.length ? o.configuredProviders : [mode];
+            const remaining = ['coolify', 'cpanel', 'custom'].filter((p) => !configured.includes(p));
+            return remaining.length ? `
+              <button type="button" class="btn ${state.addingProvider ? 'btn-secondary' : 'btn-soft'} btn-sm" data-action="toggle-add-provider">
+                ${state.addingProvider ? `${ICONS.x} Cerrar` : `${ICONS.plus} Agregar otro proveedor`}
+              </button>
+            ` : '';
+          })()}
         </div>
         <div class="card-body">
-          <div class="mode-pills" role="group" aria-label="Proveedor activo">
-            <button type="button" class="mode-pill ${isCoolifyMode ? 'active' : ''}" data-settings-mode="coolify">
-              <div class="mode-pill-ico">${ICONS.server}</div>
-              <div>
-                <strong>Coolify · Interno ${isCoolifyMode ? '<span class="auto-pill">Activo</span>' : ''}</strong>
-                <span>SMTP propio en VPS (mail:587)</span>
+          ${(() => {
+            const configured = Array.isArray(o.configuredProviders) && o.configuredProviders.length ? o.configuredProviders : [mode];
+            const allCards = {
+              coolify: { icon: 'server', title: 'Coolify · Interno', sub: 'SMTP propio en VPS (mail:587)' },
+              cpanel: { icon: 'globe', title: 'cPanel · Hosting', sub: 'Token + buzones de tu cPanel' },
+              custom: { icon: 'cloud', title: 'Otro SMTP', sub: 'Gmail, SES, SendGrid, Mailgun…' },
+            };
+            const visible = state.addingProvider ? ['coolify', 'cpanel', 'custom'] : configured;
+            return `
+              <div class="mode-pills" role="group" aria-label="Proveedor activo">
+                ${visible.map((p) => {
+                  const info = allCards[p];
+                  const isAct = mode === p;
+                  const isNew = !configured.includes(p);
+                  return `
+                    <button type="button" class="mode-pill ${isAct ? 'active' : ''}" data-settings-mode="${p}">
+                      <div class="mode-pill-ico">${ICONS[info.icon]}</div>
+                      <div>
+                        <strong>${esc(info.title)} ${isAct ? '<span class="auto-pill">Activo</span>' : isNew ? '<span class="badge badge-neutral">Agregar</span>' : ''}</strong>
+                        <span>${esc(info.sub)}</span>
+                      </div>
+                    </button>
+                  `;
+                }).join('')}
               </div>
-            </button>
-            <button type="button" class="mode-pill ${isCpanelMode ? 'active' : ''}" data-settings-mode="cpanel">
-              <div class="mode-pill-ico">${ICONS.globe}</div>
-              <div>
-                <strong>cPanel · Hosting ${isCpanelMode ? '<span class="auto-pill">Activo</span>' : ''}</strong>
-                <span>Token + buzones de tu cPanel</span>
-              </div>
-            </button>
-            <button type="button" class="mode-pill ${mode === 'custom' ? 'active' : ''}" data-settings-mode="custom">
-              <div class="mode-pill-ico">${ICONS.cloud}</div>
-              <div>
-                <strong>Otro SMTP ${mode === 'custom' ? '<span class="auto-pill">Activo</span>' : ''}</strong>
-                <span>Gmail, SES, SendGrid, Mailgun…</span>
-              </div>
-            </button>
+            `;
+          })()}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>URLs del Dashboard y de la API</h2>
+            <p>Separa el dominio del panel web del subdominio de la API. Si son distintos, la URL de la API <strong>ocultará el dashboard</strong> y solo responderá <code>/api/*</code>.</p>
           </div>
+          ${s.dashboardUrl && s.apiUrl && s.dashboardUrl !== s.apiUrl
+            ? '<span class="badge badge-ok"><span class="badge-dot"></span>Subdominio API aislado</span>'
+            : ''}
+        </div>
+        <div class="card-body">
+          <form id="urls-form" style="max-width:720px">
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="cfg-dash-url">URL del Dashboard (panel web)</label>
+                <input id="cfg-dash-url" name="dashboardUrl" type="url" value="${esc(s.dashboardUrl || '')}" placeholder="https://camaleonperu.work" />
+              </div>
+              <div class="field">
+                <label for="cfg-api-url">URL exclusiva de la API</label>
+                <input id="cfg-api-url" name="apiUrl" type="url" value="${esc(s.apiUrl || '')}" placeholder="https://api.camaleonperu.work" />
+              </div>
+            </div>
+            <button id="urls-submit" type="submit" class="btn btn-secondary btn-sm">${ICONS.check} Guardar URLs</button>
+          </form>
         </div>
       </div>
 
@@ -4848,23 +4982,34 @@ function bindDashboard() {
     }
   });
 
+  app.querySelector('[data-action="toggle-add-provider"]')?.addEventListener('click', () => {
+    state.addingProvider = !state.addingProvider;
+    renderDashboard();
+  });
+
   // Switch active provider mode (persisted — only one mode active at a time)
   app.querySelectorAll('[data-settings-mode]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const nextMode = btn.dataset.settingsMode;
-      if (nextMode === activeProvider()) return;
+      if (nextMode === activeProvider()) {
+        state.addingProvider = false;
+        renderDashboard();
+        return;
+      }
       try {
-        await api('/api/admin/mode', {
+        const res = await api('/api/admin/mode', {
           method: 'POST',
           body: JSON.stringify({ provider: nextMode }),
         });
         state.settingsMode = nextMode;
         state.settingsVerify = null;
+        state.addingProvider = false;
         if (state.overview) {
           state.overview.provider = nextMode;
+          if (res.configuredProviders) state.overview.configuredProviders = res.configuredProviders;
           if (state.overview.settings) state.overview.settings.provider = nextMode;
         }
-        toast(`Modo activo cambiado a ${providerMeta(nextMode).label}`);
+        toast(`Proveedor activo: ${providerMeta(nextMode).label}`);
         renderDashboard();
         if (nextMode !== 'cpanel' && !state.dnsBundle) {
           loadDns({ silent: true }).then(() => renderDashboard());
@@ -4873,6 +5018,29 @@ function bindDashboard() {
         toast(err.message, 'error');
       }
     });
+  });
+
+  // Save separated Dashboard & API URLs
+  document.getElementById('urls-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const btn = document.getElementById('urls-submit');
+    setBtnLoading(btn, true, 'Guardando…');
+    try {
+      await api('/api/admin/urls', {
+        method: 'POST',
+        body: JSON.stringify({
+          dashboardUrl: String(fd.get('dashboardUrl') || '').trim(),
+          apiUrl: String(fd.get('apiUrl') || '').trim(),
+        }),
+      });
+      await refreshOverview();
+      toast('URLs de Dashboard y API actualizadas');
+      renderDashboard();
+    } catch (err) {
+      setBtnLoading(btn, false);
+      toast(err.message, 'error');
+    }
   });
 
   // Live autofill when typing cPanel email in Settings

@@ -96,10 +96,30 @@ function inferProvider(settings) {
   return 'custom';
 }
 
+function getConfiguredProviders(settings, activeProvider) {
+  const valid = new Set(['coolify', 'cpanel', 'custom']);
+  const set = new Set();
+  if (Array.isArray(settings?.configured_providers)) {
+    settings.configured_providers.forEach((p) => { if (valid.has(p)) set.add(p); });
+  }
+  if (valid.has(activeProvider)) set.add(activeProvider);
+  if (getCpanelConfig()?.token) set.add('cpanel');
+  listManagedDomains().forEach((d) => { if (valid.has(d.provider)) set.add(d.provider); });
+  return [...set];
+}
+
+function normalizeOptionalUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const withProto = /^https?:\/\//i.test(s) ? s : `https://${s}`;
+  return withProto.replace(/\/+$/, '');
+}
+
 router.get('/overview', (req, res) => {
   const settings = getSettings();
   const keys = listApiKeys();
   const provider = inferProvider(settings);
+  const configuredProviders = getConfiguredProviders(settings, provider);
   const managedDomains = listManagedDomains().map((d) => ({
     domain: d.domain,
     active: Boolean(d.active),
@@ -107,9 +127,12 @@ router.get('/overview', (req, res) => {
     fromName: d.from_name,
     provider: d.provider || provider,
   }));
+  const apiUrl = settings?.api_url || '';
+  const dashboardUrl = settings?.dashboard_url || '';
   res.json({
     admin: { email: req.admin.email },
     provider,
+    configuredProviders,
     settings: settings
       ? {
           provider,
@@ -120,12 +143,14 @@ router.get('/overview', (req, res) => {
           fromEmail: settings.from_email,
           fromName: settings.from_name,
           domain: settings.domain,
+          dashboardUrl,
+          apiUrl,
         }
       : null,
     domains: managedDomains,
     cpanel: publicCpanelStatus(),
     apiKeys: keys,
-    publicUrl: resolvePublicUrl() || `${req.protocol}://${req.get('host')}`,
+    publicUrl: apiUrl || resolvePublicUrl() || `${req.protocol}://${req.get('host')}`,
   });
 });
 
@@ -141,11 +166,36 @@ router.post('/mode', (req, res) => {
   if (!current) {
     return res.status(400).json({ error: 'Sin configuración base' });
   }
+  const nextConfigured = [...new Set([...getConfiguredProviders(current, inferProvider(current)), parsed.data.provider])];
   saveSettings({
     ...current,
     provider: parsed.data.provider,
+    configured_providers: nextConfigured,
   });
-  res.json({ ok: true, provider: parsed.data.provider });
+  res.json({ ok: true, provider: parsed.data.provider, configuredProviders: nextConfigured });
+});
+
+router.post('/urls', (req, res) => {
+  const schema = z.object({
+    dashboardUrl: z.string().optional().default(''),
+    apiUrl: z.string().optional().default(''),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'URLs inválidas' });
+  }
+  const current = getSettings();
+  if (!current) {
+    return res.status(400).json({ error: 'Sin configuración base' });
+  }
+  const dashboardUrl = normalizeOptionalUrl(parsed.data.dashboardUrl);
+  const apiUrl = normalizeOptionalUrl(parsed.data.apiUrl);
+  saveSettings({
+    ...current,
+    dashboard_url: dashboardUrl,
+    api_url: apiUrl,
+  });
+  res.json({ ok: true, dashboardUrl, apiUrl });
 });
 
 router.get('/api-keys', (_req, res) => {

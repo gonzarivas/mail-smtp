@@ -7,6 +7,7 @@ const bcrypt = require('bcryptjs');
 const {
   isSetupComplete,
   markSetupComplete,
+  getSettings,
   saveSettings,
   createUser,
   findUserByEmail,
@@ -88,6 +89,51 @@ app.use('/api/mail', mailRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/mailboxes', mailboxesRoutes);
 app.use('/api/domains', domainsRoutes);
+
+function extractHostname(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  try {
+    const withProto = /^https?:\/\//i.test(s) ? s : `https://${s}`;
+    return new URL(withProto).hostname.toLowerCase();
+  } catch {
+    return s.replace(/^https?:\/\//i, '').replace(/[/:].*$/, '').toLowerCase();
+  }
+}
+
+function isApiOnlyHostRequest(req) {
+  const reqHost = String(req.hostname || '').toLowerCase();
+  if (!reqHost || reqHost === 'localhost' || reqHost === '127.0.0.1') return false;
+  if (reqHost.endsWith('.sslip.io') || reqHost.endsWith('.nip.io')) return false;
+
+  const envApiOnly = extractHostname(process.env.API_ONLY_HOST || '');
+  if (envApiOnly && reqHost === envApiOnly) return true;
+
+  const settings = getSettings();
+  const apiHost = extractHostname(settings?.api_url || process.env.API_URL || process.env.PUBLIC_URL || '');
+  const dashHost = extractHostname(settings?.dashboard_url || process.env.DASHBOARD_URL || '');
+
+  // Strictly block dashboard on the API host whenever a separate dashboard host is configured
+  if (apiHost && dashHost && apiHost !== dashHost && reqHost === apiHost) {
+    return true;
+  }
+  return false;
+}
+
+app.use((req, res, next) => {
+  if (req.path.startsWith('/api/')) return next();
+  if (isApiOnlyHostRequest(req)) {
+    if (req.path === '/' || req.path === '') {
+      return res.json({
+        ok: true,
+        service: 'Correo API',
+        message: 'Dominio exclusivo para API. Usa los endpoints /api/*.',
+      });
+    }
+    return res.status(404).json({ error: 'Endpoint no encontrado. Usa /api/*' });
+  }
+  return next();
+});
 
 const publicDir = path.join(__dirname, '..', 'public');
 app.use(express.static(publicDir));

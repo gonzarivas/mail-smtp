@@ -5,6 +5,7 @@ const {
   isSetupComplete,
   markSetupComplete,
   saveSettings,
+  saveCpanelConfig,
   createUser,
   findUserByEmail,
   createApiKey,
@@ -21,9 +22,13 @@ const {
   extractDomain,
 } = require('../services/mail');
 const {
+  normalizeCpanelUrl,
   testCpanelConnection,
   syncDnsToCpanel,
+  listCpanelDomains,
+  listCpanelEmails,
 } = require('../services/cpanel');
+const { syncCpanelDomainsIntoEnvironments } = require('../services/domains');
 const {
   generateApiKey,
   signAdminToken,
@@ -34,19 +39,32 @@ const { getDeployDefaults, getSmtpCredentialsFromEnv } = require('../config');
 const router = express.Router();
 const ENV_PASS_TOKEN = '__ENV__';
 
+function normalizeOptionalUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const withProto = /^https?:\/\//i.test(s) ? s : `https://${s}`;
+  return withProto.replace(/\/+$/, '');
+}
+
 const setupSchema = z.object({
   adminEmail: z.string().email(),
   adminPassword: z.string().min(8),
   provider: z.string().optional(),
-  smtpHost: z.string().min(1),
-  smtpPort: z.coerce.number().int().min(1).max(65535),
+  smtpHost: z.string().optional().default(''),
+  smtpPort: z.coerce.number().int().min(1).max(65535).optional().default(587),
   smtpSecure: z.boolean().optional().default(false),
-  smtpUser: z.string().min(1),
-  smtpPass: z.string().min(1),
-  domain: z.string().min(1),
-  fromLocalPart: z.string().min(1).regex(/^[a-zA-Z0-9._+-]+$/),
+  smtpUser: z.string().optional().default(''),
+  smtpPass: z.string().optional().default(''),
+  domain: z.string().optional().default(''),
+  fromLocalPart: z.string().optional().default('noreply'),
   fromName: z.string().optional().default(''),
   skipVerify: z.boolean().optional().default(false),
+  dashboardUrl: z.string().optional().default(''),
+  apiUrl: z.string().optional().default(''),
+  cpanelUrl: z.string().optional().default(''),
+  cpanelUser: z.string().optional().default(''),
+  cpanelToken: z.string().optional().default(''),
+  allowSelfSigned: z.boolean().optional().default(false),
 });
 
 router.get('/status', (req, res) => {
@@ -235,8 +253,109 @@ router.post('/complete', async (req, res) => {
   }
 
   const data = parsed.data;
+  const dashboardUrl = normalizeOptionalUrl(data.dashboardUrl);
+  const apiUrl = normalizeOptionalUrl(data.apiUrl);
+
+  if (findUserByEmail(data.adminEmail)) {
+    return res.status(400).json({ error: 'Ya existe un usuario con ese email' });
+  }
+
+  /* --- PATH A: CPANEL TOKEN WIZARD SETUP --- */
+  if (data.provider === 'cpanel' && data.cpanelToken && data.cpanelUrl && data.cpanelUser) {
+    let url;
+    try {
+      url = normalizeCpanelUrl(data.cpanelUrl);
+    } catch (err) {
+      return res.status(400).json({ error: err.message });
+    }
+    const creds = {
+      cpanelUrl: url,
+      cpanelUser: data.cpanelUser.trim(),
+      cpanelToken: data.cpanelToken.trim(),
+      allowSelfSigned: Boolean(data.allowSelfSigned),
+    };
+
+    let cpDomains = [];
+    let cpEmails = [];
+    try {
+      [cpDomains, cpEmails] = await Promise.all([
+        listCpanelDomains(creds),
+        listCpanelEmails(creds),
+      ]);
+    } catch (err) {
+      return res.status(400).json({ error: `No se pudo conectar con cPanel: ${err.message}` });
+    }
+
+    if (!cpDomains.length) {
+      return res.status(400).json({ error: 'No se encontraron dominios en esa cuenta de cPanel' });
+    }
+
+    const passwordHash = await bcrypt.hash(data.adminPassword, 12);
+    const user = createUser(data.adminEmail.toLowerCase(), passwordHash);
+
+    saveCpanelConfig({
+      url,
+      user: creds.cpanelUser,
+      token: creds.cpanelToken,
+      allowSelfSigned: creds.allowSelfSigned,
+    });
+
+    const primaryDomain = extractDomain(data.domain) || cpDomains[0];
+    saveSettings({
+      provider: 'cpanel',
+      configured_providers: ['cpanel'],
+      smtp_host: `mail.${primaryDomain}`,
+      smtp_port: 465,
+      smtp_secure: 1,
+      smtp_user: `sistema@${primaryDomain}`,
+      smtp_pass: '',
+      from_email: `sistema@${primaryDomain}`,
+      from_name: data.fromName?.trim() || primaryDomain,
+      domain: primaryDomain,
+      dashboard_url: dashboardUrl,
+      api_url: apiUrl,
+    });
+
+    await syncCpanelDomainsIntoEnvironments({
+      domains: cpDomains,
+      emails: cpEmails,
+      creds,
+      activateFirstIfCpanel: true,
+    });
+
+    const finalSettings = getSettings();
+    const apiKey = generateApiKey();
+    createApiKey('Clave principal', apiKey.hash, apiKey.prefix);
+    markSetupComplete();
+
+    const token = signAdminToken(user);
+    res.cookie('admin_token', token, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: Boolean(req.secure),
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
+
+    return res.json({
+      ok: true,
+      provider: 'cpanel',
+      fromEmail: finalSettings.from_email,
+      domain: finalSettings.domain,
+      domains: cpDomains,
+      admin: { id: user.id, email: user.email },
+      token,
+      apiKey: apiKey.raw,
+      warning: 'Guarda la API key ahora: solo se muestra una vez.',
+    });
+  }
+
+  /* --- PATH B: COOLIFY / CUSTOM SMTP WIZARD SETUP --- */
   const domain = extractDomain(data.domain);
-  const fromEmail = `${data.fromLocalPart}@${domain}`.toLowerCase();
+  if (!domain) {
+    return res.status(400).json({ error: 'Dominio requerido' });
+  }
+  const localPart = (data.fromLocalPart || 'noreply').trim();
+  const fromEmail = `${localPart}@${domain}`.toLowerCase();
   const deploy = getDeployDefaults();
   const smtpPass =
     data.smtpPass === ENV_PASS_TOKEN || data.smtpPass === ''
@@ -249,10 +368,6 @@ router.post('/complete', async (req, res) => {
     return res.status(400).json({
       error: 'Falta la contraseña SMTP. Define MAIL_PASS en Coolify o escríbela en el formulario.',
     });
-  }
-
-  if (findUserByEmail(data.adminEmail)) {
-    return res.status(400).json({ error: 'Ya existe un usuario con ese email' });
   }
 
   if (!data.skipVerify) {
@@ -273,17 +388,21 @@ router.post('/complete', async (req, res) => {
 
   const passwordHash = await bcrypt.hash(data.adminPassword, 12);
   const user = createUser(data.adminEmail.toLowerCase(), passwordHash);
+  const chosenProvider = data.provider || (smtpHost === 'mail' ? 'coolify' : 'custom');
 
   saveSettings({
-    provider: data.provider || (smtpHost === 'mail' ? 'coolify' : 'custom'),
+    provider: chosenProvider,
+    configured_providers: [chosenProvider],
     smtp_host: smtpHost,
     smtp_port: data.smtpPort,
     smtp_secure: data.smtpSecure ? 1 : 0,
     smtp_user: smtpUser,
     smtp_pass: smtpPass,
     from_email: fromEmail,
-    from_name: data.fromName?.trim() || data.fromLocalPart,
+    from_name: data.fromName?.trim() || localPart,
     domain,
+    dashboard_url: dashboardUrl,
+    api_url: apiUrl,
   });
 
   const apiKey = generateApiKey();
