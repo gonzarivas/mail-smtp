@@ -42,6 +42,7 @@ const state = {
     cpanelExistingPass: '',
   },
   dashTab: 'api',
+  apiMode: 'http', // http | smtp
   addingProvider: false,
   envMenuOpen: false,
   apiOp: 'send',
@@ -2695,6 +2696,36 @@ function visiblePortalNav() {
 function renderPortalSection(o, s) {
   /* --- TAB: API --- */
   if (state.dashTab === 'api') {
+    const modeBar = `
+      <div class="api-mode-bar">
+        <div class="api-mode-pills" role="tablist" aria-label="Modo de integración">
+          <button type="button" class="api-mode-pill ${state.apiMode !== 'smtp' ? 'active' : ''}" data-api-mode="http">
+            ${ICONS.code} API HTTP <span class="api-mode-tag">Recomendado</span>
+          </button>
+          <button type="button" class="api-mode-pill ${state.apiMode === 'smtp' ? 'active' : ''}" data-api-mode="smtp">
+            ${ICONS.server} SMTP Directo <span class="api-mode-tag">Sin usar esta API</span>
+          </button>
+        </div>
+        <span class="api-mode-hint">
+          ${state.apiMode === 'smtp'
+            ? `Conéctate directo al SMTP de ${esc(providerMeta(activeProvider()).label)} desde Nodemailer, Laravel, Python, PHP u Outlook.`
+            : 'Envía correos, gestiona buzones y lee respuestas vía REST con tu API Key.'}
+        </span>
+      </div>
+    `;
+
+    if (state.apiMode === 'smtp') {
+      const targetEmail = (s.smtpUser || s.fromEmail || '').toLowerCase();
+      return `
+        ${modeBar}
+        <div class="card">
+          <div class="card-body">
+            ${renderDirectSmtpPanel(targetEmail, state.cpanelMail, { standalone: true })}
+          </div>
+        </div>
+      `;
+    }
+
     const ops = getApiOperations();
     const activeOp = getActiveApiOp();
     const examples = codeExamples(activeOp);
@@ -2704,6 +2735,7 @@ function renderPortalSection(o, s) {
     const groups = [...new Set(ops.map((item) => item.group))];
 
     return `
+      ${modeBar}
       <div class="card" id="api-playground-card">
         <div class="api-explorer">
           <aside class="api-sidebar" aria-label="Operaciones de API">
@@ -3226,7 +3258,7 @@ function renderPortalSection(o, s) {
           </div>
         ` : filteredEmails.length ? `
           <div class="table-wrap">
-            <table class="data-table">
+            <table class="data-table cpanel-mail-table">
               <thead>
                 <tr>
                   <th>Correo</th>
@@ -3238,7 +3270,7 @@ function renderPortalSection(o, s) {
               <tbody>
                 ${filteredEmails.map((m) => {
                   const isActiveSender = activeFrom && activeFrom === m.email;
-                  const quotaText = m.unlimited ? `${m.diskUsedMb} MB / Ilimitada` : `${m.diskUsedMb} MB / ${m.diskQuotaMb} MB`;
+                  const quotaText = m.unlimited ? `${m.diskUsedMb} MB / ∞` : `${m.diskUsedMb} / ${m.diskQuotaMb} MB`;
                   const isRowOpen = cm.rowAction && cm.rowAction.email === m.email;
                   return `
                     <tr class="${isActiveSender ? 'row-active-smtp' : ''}">
@@ -3248,18 +3280,18 @@ function renderPortalSection(o, s) {
                           ${isActiveSender ? '<span class="badge badge-ok">Motor SMTP activo</span>' : ''}
                         </div>
                       </td>
-                      <td>${esc(quotaText)}</td>
-                      <td>
+                      <td class="nowrap-cell">${esc(quotaText)}</td>
+                      <td class="nowrap-cell">
                         ${m.suspendedOutgoing || m.suspendedLogin
                           ? '<span class="badge badge-bad">Suspendida</span>'
                           : '<span class="badge badge-ok"><span class="badge-dot"></span>Activa</span>'}
                       </td>
-                      <td style="text-align:right">
+                      <td class="cpanel-actions-cell" style="text-align:right">
                         <div class="confirm-inline">
-                          <button type="button" class="btn btn-secondary btn-sm" data-cp-row="smtp-guide" data-email="${esc(m.email)}" title="Ver host, puertos y código para usar este SMTP directamente sin la API">${ICONS.code} Config SMTP</button>
-                          ${!isActiveSender ? `<button type="button" class="btn btn-soft btn-sm" data-cp-row="use-smtp" data-email="${esc(m.email)}">Usar como motor SMTP</button>` : ''}
-                          <button type="button" class="btn btn-secondary btn-sm" data-cp-row="password" data-email="${esc(m.email)}">Cambiar clave</button>
-                          <button type="button" class="btn btn-danger btn-sm" data-cp-row="delete" data-email="${esc(m.email)}">Eliminar</button>
+                          <button type="button" class="btn btn-secondary btn-sm" data-cp-row="smtp-guide" data-email="${esc(m.email)}" title="Ver host, puertos y código para usar este SMTP directamente sin la API">${ICONS.code} SMTP</button>
+                          ${!isActiveSender ? `<button type="button" class="btn btn-soft btn-sm" data-cp-row="use-smtp" data-email="${esc(m.email)}" title="Activar como motor SMTP de este ambiente">Activar</button>` : ''}
+                          <button type="button" class="btn btn-secondary btn-sm" data-cp-row="password" data-email="${esc(m.email)}" title="Cambiar contraseña del buzón">Clave</button>
+                          <button type="button" class="btn btn-danger btn-sm" data-cp-row="delete" data-email="${esc(m.email)}" title="Eliminar buzón de cPanel">Eliminar</button>
                         </div>
                       </td>
                     </tr>
@@ -4714,6 +4746,20 @@ function bindDashboard() {
     });
   });
 
+  app.querySelectorAll('[data-api-mode]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const nextMode = btn.dataset.apiMode;
+      state.apiMode = nextMode;
+      renderDashboard();
+      if (nextMode === 'smtp') {
+        const targetEmail = (state.overview?.settings?.smtpUser || state.overview?.settings?.fromEmail || '').toLowerCase();
+        if (targetEmail && (state.cpanelMail.smtpGuide.email !== targetEmail || !state.cpanelMail.smtpGuide.data)) {
+          await loadCpanelSmtpGuide(targetEmail, false);
+        }
+      }
+    });
+  });
+
   app.querySelectorAll('[data-api-op]').forEach((el) => {
     el.addEventListener('click', () => {
       state.apiOp = el.dataset.apiOp;
@@ -5159,9 +5205,9 @@ function bindDashboard() {
       }
       setBtnLoading(btn, true, 'Copiando…');
       try {
-        const res = await api('/api/admin/cpanel/mail/smtp-guide', {
+        const res = await api('/api/admin/smtp-guide', {
           method: 'POST',
-          body: JSON.stringify({ email, revealPassword: true }),
+          body: JSON.stringify({ ...(email ? { email } : {}), revealPassword: true }),
         });
         setBtnLoading(btn, false);
         if (res.password) {
@@ -6088,9 +6134,9 @@ async function loadCpanelSmtpGuide(email, revealPassword = false) {
   }
   renderDashboard();
   try {
-    const data = await api('/api/admin/cpanel/mail/smtp-guide', {
+    const data = await api('/api/admin/smtp-guide', {
       method: 'POST',
-      body: JSON.stringify({ email, revealPassword }),
+      body: JSON.stringify({ ...(email ? { email } : {}), revealPassword }),
     });
     sg.data = data;
     if (revealPassword && data.password) {
@@ -6209,7 +6255,7 @@ SMTP_FROM=${user}
 # IMAP entrante: ${cfg.imapHost || host}:${cfg.imapPort || 993} (SSL/TLS)`;
 }
 
-function renderDirectSmtpPanel(email, cm) {
+function renderDirectSmtpPanel(email, cm, { standalone = false } = {}) {
   const sg = cm.smtpGuide || {};
   const isLoadedForThis = sg.email === email && sg.data && !sg.loading;
 
@@ -6218,10 +6264,10 @@ function renderDirectSmtpPanel(email, cm) {
       <div class="smtp-guide-panel">
         <div class="smtp-guide-head">
           <div>
-            <strong>Configuración SMTP directo de cPanel · <code>${esc(email)}</code></strong>
-            <p>Consultando puertos y servidor exactos desde cPanel…</p>
+            <strong>Configuración SMTP directo (sin usar esta API) · <code>${esc(email || 'activo')}</code></strong>
+            <p>Consultando puertos y servidor exactos…</p>
           </div>
-          <button type="button" class="btn btn-secondary btn-sm" data-cp-cancel>${ICONS.x} Cerrar</button>
+          ${standalone ? '' : `<button type="button" class="btn btn-secondary btn-sm" data-cp-cancel>${ICONS.x} Cerrar</button>`}
         </div>
         <div style="display:flex;align-items:center;gap:.65rem;padding:.5rem 0;color:var(--muted);font-size:.82rem">
           <div class="boot-spinner" style="width:18px;height:18px;border-width:2px;margin:0"></div>
@@ -6247,10 +6293,10 @@ function renderDirectSmtpPanel(email, cm) {
     <div class="smtp-guide-panel">
       <div class="smtp-guide-head">
         <div>
-          <strong>Usar SMTP directo de cPanel (sin tu API) · <code>${esc(cfg.email)}</code></strong>
-          <p>Conecta cualquier app, backend o cliente de correo directamente al servidor SMTP/IMAP de tu cPanel.</p>
+          <strong>Conexión SMTP directa (sin usar esta API) · <code>${esc(cfg.email)}</code></strong>
+          <p>Conecta cualquier app, backend o cliente de correo directamente al servidor SMTP/IMAP de tu hosting sin pasar por los endpoints HTTP.</p>
         </div>
-        <button type="button" class="btn btn-secondary btn-sm" data-cp-cancel>${ICONS.x} Cerrar</button>
+        ${standalone ? '' : `<button type="button" class="btn btn-secondary btn-sm" data-cp-cancel>${ICONS.x} Cerrar</button>`}
       </div>
 
       <div class="smtp-guide-grid">

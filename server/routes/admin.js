@@ -504,6 +504,73 @@ router.post('/cpanel/mail/use-smtp', async (req, res) => {
   }
 });
 
+router.post('/smtp-guide', async (req, res) => {
+  const schema = z.object({
+    email: z.string().email().optional(),
+    revealPassword: z.boolean().optional().default(false),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Parámetros inválidos' });
+  }
+  const current = getSettings();
+  if (!current) {
+    return res.status(400).json({ error: 'Sin configuración SMTP activa' });
+  }
+  const email = (parsed.data.email || current.smtp_user || current.from_email || '').trim().toLowerCase();
+  const domain = extractDomain(email) || current.domain || '';
+  const provider = current.provider || 'custom';
+
+  let smtpHost = current.smtp_host || (domain ? `mail.${domain}` : '');
+  let smtpPort = Number(current.smtp_port) || 465;
+  let smtpSecure = Boolean(current.smtp_secure);
+  let imapHost = smtpHost;
+  let imapPort = 993;
+
+  // For Coolify internal container hostname "mail", external apps connect to mail.<domain>
+  if (smtpHost === 'mail' && domain) {
+    smtpHost = `mail.${domain}`;
+    imapHost = `mail.${domain}`;
+  }
+
+  if (provider === 'cpanel' && email) {
+    try {
+      const creds = resolveCpanelCreds();
+      const clientCfg = await getCpanelClientSettings({ ...creds, email });
+      smtpHost = clientCfg.smtpHost || smtpHost;
+      smtpPort = clientCfg.smtpPort || smtpPort;
+      smtpSecure = Boolean(clientCfg.smtpSecure);
+      imapHost = clientCfg.imapHost || smtpHost;
+      imapPort = clientCfg.imapPort || 993;
+    } catch {
+      // Fallback to saved settings
+    }
+  }
+
+  const stored = email ? findStoredMailbox(email) : null;
+  const storedPass =
+    stored?.password ||
+    (current.smtp_user?.toLowerCase() === email ? current.smtp_pass : '') ||
+    '';
+
+  res.json({
+    ok: true,
+    provider,
+    email,
+    domain,
+    smtpHost,
+    smtpPort,
+    smtpSecure,
+    smtpAltPort: smtpPort === 465 ? 587 : 465,
+    imapHost,
+    imapPort,
+    imapSecure: true,
+    pop3Port: 995,
+    hasStoredPassword: Boolean(storedPass),
+    password: parsed.data.revealPassword && storedPass ? storedPass : null,
+  });
+});
+
 router.post('/cpanel/mail/smtp-guide', async (req, res) => {
   const schema = z.object({
     email: z.string().email(),
