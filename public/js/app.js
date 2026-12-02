@@ -822,7 +822,8 @@ function codeExamples(opArg) {
 }
 
 function highlightCode(raw) {
-  const tokenRegex = /(\/\/[^\n]*)|("(?:\\.|[^"\\])*"(?=\s*:))|("(?:\\.|[^"\\])*")|(\b(?:const|await|async|export|function|return|if|throw|new|import|from|using|var|echo|print|true|false|null|True|False|None)\b|\b\d+\b)|(\s-[A-Za-z]\b)/g;
+  const tokenRegex =
+    /(\/\/[^\n]*|(?:^|(?<=\s))#[^\n]*)|(===[^\n]*===)|(<\?php\b)|("(?:\\.|[^"\\])*"(?=\s*:))|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|((?:^|(?<=\n))[A-Z][A-Z0-9_]*(?==)|(?:^|(?<=\n))(?:Servidor|Puerto|Usuario|Contraseña|Autenticación)(?=:))|(\$[A-Za-z_][A-Za-z0-9_]*)|(\b(?:const|let|var|await|async|export|default|function|return|if|else|throw|try|catch|new|import|from|using|use|with|as|class|public|private|static|echo|print|true|false|null|True|False|None|package|func|namespace)\b)|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_][A-Za-z0-9_]*(?=\s*:))|(\b[A-Za-z_][A-Za-z0-9_]*(?=\s*\())|(\s-[A-Za-z]\b)/g;
   let out = '';
   let lastIndex = 0;
   let m;
@@ -830,11 +831,18 @@ function highlightCode(raw) {
     if (m.index > lastIndex) {
       out += esc(raw.slice(lastIndex, m.index));
     }
-    const [full, comment, jsonKey, str, kw, flag] = m;
+    const [full, comment, section, phpTag, jsonKey, str, envKey, phpVar, kw, num, prop, fn, flag] = m;
     if (comment) out += `<span class="tok-com">${esc(comment)}</span>`;
+    else if (section) out += `<span class="tok-sec">${esc(section)}</span>`;
+    else if (phpTag) out += `<span class="tok-kw">${esc(phpTag)}</span>`;
     else if (jsonKey) out += `<span class="tok-key">${esc(jsonKey)}</span>`;
     else if (str) out += `<span class="tok-str">${esc(str)}</span>`;
+    else if (envKey) out += `<span class="tok-key">${esc(envKey)}</span>`;
+    else if (phpVar) out += `<span class="tok-var">${esc(phpVar)}</span>`;
     else if (kw) out += `<span class="tok-kw">${esc(kw)}</span>`;
+    else if (num) out += `<span class="tok-num">${esc(num)}</span>`;
+    else if (prop) out += `<span class="tok-prop">${esc(prop)}</span>`;
+    else if (fn) out += `<span class="tok-fn">${esc(fn)}</span>`;
     else if (flag) out += `<span class="tok-flag">${esc(flag)}</span>`;
     else out += esc(full);
     lastIndex = tokenRegex.lastIndex;

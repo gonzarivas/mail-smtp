@@ -1962,11 +1962,23 @@ code {
 }
 
 /* Subtle Syntax Highlighting tokens */
-.tok-str { color: #86efac; }
-.tok-key { color: #93c5fd; }
-.tok-kw  { color: #c4b5fd; }
-.tok-com { color: #64748b; font-style: italic; }
+.tok-str  { color: #86efac; }
+.tok-key  { color: #7dd3fc; }
+.tok-prop { color: #93c5fd; }
+.tok-kw   { color: #c4b5fd; }
+.tok-fn   { color: #38bdf8; }
+.tok-var  { color: #fda4af; }
+.tok-num  { color: #fbbf24; }
+.tok-sec  { color: #fcd34d; font-weight: 600; }
+.tok-com  { color: #64748b; font-style: italic; }
 .tok-flag { color: #fcd34d; }
+
+.code-window-title {
+  color: #cbd5e1;
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  font-weight: 500;
+}
 
 /* Payload Schema Reference */
 .schema-table {
