@@ -57,7 +57,7 @@ function requestJson(urlString, { method, headers, body, allowSelfSigned = false
         res.on('data', (chunk) => { raw += chunk; });
         res.on('end', () => {
           let json = null;
-          try { json = JSON.parse(raw); } catch {}
+          try { json = JSON.parse(raw); } catch { }
           resolve({ status: res.statusCode || 0, ok: res.statusCode >= 200 && res.statusCode < 300, json, raw });
         });
       }
