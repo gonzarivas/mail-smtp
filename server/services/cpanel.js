@@ -321,7 +321,7 @@ async function syncDnsToCpanel({ cpanelUrl, cpanelUser, cpanelToken, allowSelfSi
   };
 }
 
-async function listCpanelDomains({ cpanelUrl, cpanelUser, cpanelToken, allowSelfSigned = false }) {
+async function listCpanelDomains({ cpanelUrl, cpanelUser, cpanelToken, allowSelfSigned = false, includeSubdomains = false }) {
   const result = await callCpanelUapi({
     cpanelUrl,
     cpanelUser,
@@ -336,7 +336,8 @@ async function listCpanelDomains({ cpanelUrl, cpanelUser, cpanelToken, allowSelf
   const data = result.data || {};
   const set = new Set();
   if (data.main_domain) set.add(String(data.main_domain).toLowerCase());
-  for (const key of ['addon_domains', 'parked_domains', 'sub_domains']) {
+  const keys = includeSubdomains ? ['addon_domains', 'parked_domains', 'sub_domains'] : ['addon_domains', 'parked_domains'];
+  for (const key of keys) {
     if (Array.isArray(data[key])) {
       data[key].forEach((d) => {
         if (d) set.add(String(d).toLowerCase());

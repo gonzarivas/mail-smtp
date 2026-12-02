@@ -43,6 +43,7 @@ const state = {
   },
   dashTab: 'api',
   addingProvider: false,
+  envMenuOpen: false,
   apiOp: 'send',
   lang: 'curl',
   authStyle: 'bearer', // bearer | apikey
@@ -4493,11 +4494,37 @@ function renderDashboard() {
             <span class="sidebar-env-mode">${esc(modeInfo.label)}</span>
           </div>
           ${managedDomains.length ? `
-            <select id="global-domain-switcher" class="sidebar-env-select" data-env-switcher aria-label="Cambiar ambiente de dominio">
-              ${managedDomains.map((d) => `
-                <option value="${esc(d.domain)}" ${(d.domain === s.domain || d.active) ? 'selected' : ''}>${esc(d.domain)}</option>
-              `).join('')}
-            </select>
+            <div class="env-dropdown ${state.envMenuOpen ? 'open' : ''}">
+              <button type="button" class="env-trigger" data-action="toggle-env-menu" aria-expanded="${state.envMenuOpen ? 'true' : 'false'}" title="${esc(s.domain || managedDomains[0].domain)}">
+                <span class="env-trigger-ico">${ICONS.globe}</span>
+                <span class="env-trigger-text">${esc(s.domain || managedDomains[0].domain)}</span>
+                <span class="env-trigger-caret">${ICONS.chevronDown}</span>
+              </button>
+              ${state.envMenuOpen ? `
+                <div class="env-menu" role="listbox" aria-label="Cambiar ambiente de dominio">
+                  <div class="env-menu-list">
+                    ${managedDomains.map((d) => {
+                      const isCur = d.domain === s.domain || d.active;
+                      const pMeta = providerMeta(d.provider || mode);
+                      return `
+                        <button type="button" class="env-menu-item ${isCur ? 'active' : ''}" data-pick-env="${esc(d.domain)}" title="${esc(d.domain)}">
+                          <span class="env-menu-main">
+                            <strong>${esc(d.domain)}</strong>
+                            <span>${esc(pMeta.label)}</span>
+                          </span>
+                          ${isCur ? `<span class="env-menu-check">${ICONS.check}</span>` : ''}
+                        </button>
+                      `;
+                    }).join('')}
+                  </div>
+                  <div class="env-menu-footer">
+                    <button type="button" class="env-menu-manage" data-tab="settings">
+                      ${ICONS.sliders} Configurar ambientes
+                    </button>
+                  </div>
+                </div>
+              ` : ''}
+            </div>
           ` : `
             <div class="sidebar-env-empty">Sin dominio configurado</div>
           `}
@@ -5274,7 +5301,37 @@ function bindDashboard() {
 }
 
 function bindDomainsManager() {
-  // Global Domain Environment Switcher (Sidebar + Mobile Header)
+  // Custom Sidebar Environment Popover Switcher
+  app.querySelector('[data-action="toggle-env-menu"]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    state.envMenuOpen = !state.envMenuOpen;
+    renderDashboard();
+  });
+
+  app.querySelectorAll('[data-pick-env]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const nextDom = btn.dataset.pickEnv;
+      state.envMenuOpen = false;
+      if (!nextDom || nextDom === state.overview?.settings?.domain) {
+        renderDashboard();
+        return;
+      }
+      await switchWorkspaceDomain(nextDom);
+    });
+  });
+
+  if (state.envMenuOpen) {
+    const closeEnvMenu = (ev) => {
+      if (ev.target?.closest?.('.env-dropdown')) return;
+      state.envMenuOpen = false;
+      document.removeEventListener('click', closeEnvMenu);
+      renderDashboard();
+    };
+    setTimeout(() => document.addEventListener('click', closeEnvMenu), 0);
+  }
+
+  // Mobile Header Environment Switcher
   app.querySelectorAll('[data-env-switcher]').forEach((sel) => {
     sel.addEventListener('change', async (e) => {
       const nextDom = e.target.value;
