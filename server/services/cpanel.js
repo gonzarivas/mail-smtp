@@ -492,14 +492,90 @@ async function getCpanelClientSettings({ cpanelUrl, cpanelUser, cpanelToken, all
     const d = result.data || {};
     const host = d.mailserver || d.ssl_host || d.smtp_host || d.hostname || fallback.smtpHost;
     const port = Number(d.smtp_port || d.smtps_port || 465);
+    const imapPort = Number(d.imap_port || d.imaps_port || 993);
     return {
       smtpHost: String(host).trim() || fallback.smtpHost,
       smtpPort: Number.isFinite(port) && port > 0 ? port : 465,
       smtpSecure: port === 465,
+      imapHost: String(host).trim() || fallback.smtpHost,
+      imapPort: Number.isFinite(imapPort) && imapPort > 0 ? imapPort : 993,
+      imapSecure: imapPort === 993,
     };
   } catch {
-    return fallback;
+    return {
+      ...fallback,
+      imapHost: fallback.smtpHost,
+      imapPort: 993,
+      imapSecure: true,
+    };
   }
+}
+
+async function listCpanelForwarders({ cpanelUrl, cpanelUser, cpanelToken, allowSelfSigned = false, domain = '' }) {
+  const params = {};
+  const dom = extractDomain(domain);
+  if (dom) params.domain = dom;
+  const result = await callCpanelUapi({
+    cpanelUrl,
+    cpanelUser,
+    cpanelToken,
+    allowSelfSigned,
+    moduleName: 'Email',
+    funcName: 'list_forwarders',
+    params,
+    method: 'GET',
+  });
+  const rows = Array.isArray(result.data) ? result.data : [];
+  return rows.map((r) => ({
+    email: String(r.dest || '').toLowerCase(),
+    forwardTo: String(r.forward || '').toLowerCase(),
+  }));
+}
+
+async function addCpanelForwarder({ cpanelUrl, cpanelUser, cpanelToken, allowSelfSigned = false, email, domain, forwardTo }) {
+  const full = String(email || '').trim().toLowerCase();
+  const local = full.includes('@') ? full.split('@')[0] : full;
+  const dom = extractDomain(domain || full);
+  const target = String(forwardTo || '').trim().toLowerCase();
+  if (!local || !dom || !target) throw new Error('Correo origen, dominio y destino son requeridos');
+
+  await callCpanelUapi({
+    cpanelUrl,
+    cpanelUser,
+    cpanelToken,
+    allowSelfSigned,
+    moduleName: 'Email',
+    funcName: 'add_forwarder',
+    params: {
+      domain: dom,
+      email: `${local}@${dom}`,
+      fwdopt: 'fwd',
+      fwdemail: target,
+    },
+    method: 'POST',
+  });
+  return { ok: true, email: `${local}@${dom}`, forwardTo: target };
+}
+
+async function deleteCpanelForwarder({ cpanelUrl, cpanelUser, cpanelToken, allowSelfSigned = false, email, forwardTo }) {
+  const full = String(email || '').trim().toLowerCase();
+  const target = String(forwardTo || '').trim().toLowerCase();
+  if (!full || !target) throw new Error('Correo origen y destino requeridos');
+
+  await callCpanelUapi({
+    cpanelUrl,
+    cpanelUser,
+    cpanelToken,
+    allowSelfSigned,
+    moduleName: 'Email',
+    funcName: 'delete_forwarder',
+    params: {
+      address: full,
+      forwarder: target,
+    },
+    method: 'POST',
+  });
+  return { ok: true, email: full, forwardTo: target };
 }
 
 async function enableCpanelDkim({ cpanelUrl, cpanelUser, cpanelToken, allowSelfSigned = false, domain }) {
@@ -531,4 +607,7 @@ module.exports = {
   deleteCpanelEmail,
   getCpanelClientSettings,
   enableCpanelDkim,
+  listCpanelForwarders,
+  addCpanelForwarder,
+  deleteCpanelForwarder,
 };

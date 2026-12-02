@@ -55,15 +55,35 @@ async function verifySmtp(config) {
   }
 }
 
-async function sendMail({ to, subject, html, text, replyTo }) {
+async function sendMail({
+  to,
+  subject,
+  html,
+  text,
+  replyTo,
+  fromEmail,
+  fromName,
+  inReplyTo,
+  references,
+  attachments,
+  headers,
+  authOverride,
+}) {
   const settings = getSettings();
   if (!settings) {
     throw Object.assign(new Error('SMTP no configurado'), { status: 400 });
   }
 
-  const transport = buildTransport(settings);
-  const fromName = settings.from_name || settings.from_email;
-  const from = `"${fromName}" <${settings.from_email}>`;
+  const effectiveSettings = authOverride
+    ? { ...settings, ...authOverride }
+    : settings;
+
+  const transport = buildTransport(effectiveSettings);
+  const senderAddr = (fromEmail || effectiveSettings.from_email).trim();
+  const senderName = (fromName !== undefined && fromName !== null && fromName !== '')
+    ? String(fromName).trim()
+    : (fromEmail ? senderAddr.split('@')[0] : (effectiveSettings.from_name || senderAddr));
+  const from = `"${senderName.replace(/"/g, '')}" <${senderAddr}>`;
 
   try {
     const info = await transport.sendMail({
@@ -73,6 +93,10 @@ async function sendMail({ to, subject, html, text, replyTo }) {
       html: html || undefined,
       text: text || (html ? undefined : ''),
       replyTo: replyTo || undefined,
+      inReplyTo: inReplyTo || undefined,
+      references: references || undefined,
+      attachments: Array.isArray(attachments) && attachments.length ? attachments : undefined,
+      headers: headers || undefined,
     });
 
     logMail({

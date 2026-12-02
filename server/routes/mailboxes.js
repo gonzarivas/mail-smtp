@@ -1,0 +1,281 @@
+const express = require('express');
+const { z } = require('zod');
+const { requireAdminOrApiKey } = require('../middleware/auth');
+const {
+  listInboxMessages,
+  findInboxMessage,
+  markInboxMessageRead,
+  deleteInboxMessage,
+} = require('../db');
+const {
+  getActiveProvider,
+  getCollectorEmail,
+  getAvailableDomains,
+  listAllMailboxes,
+  createMailbox,
+  updateMailboxPassword,
+  removeMailbox,
+  listAliases,
+  createMaskedAlias,
+  createMaskedAliasBatch,
+  updateMaskedAlias,
+  removeMaskedAlias,
+  exportMigrationBackup,
+  restoreMigrationBackup,
+} = require('../services/mailboxes');
+const {
+  getImapStatus,
+  replyToInboxMessage,
+  syncInboxNow,
+} = require('../services/inbox');
+
+const router = express.Router();
+
+router.use(requireAdminOrApiKey);
+
+/* ============================================================================
+   OVERVIEW: MAILBOXES + ALIASES + DOMAINS + IMAP STATUS
+   ============================================================================ */
+router.get('/', async (_req, res) => {
+  try {
+    const [domains, mailboxes] = await Promise.all([
+      getAvailableDomains(),
+      listAllMailboxes(),
+    ]);
+    res.json({
+      provider: getActiveProvider(),
+      collectorEmail: getCollectorEmail(),
+      domains,
+      mailboxes,
+      aliases: listAliases(),
+      imap: getImapStatus(),
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+/* ============================================================================
+   REAL MAILBOXES (CREATE / PASSWORD / DELETE)
+   ============================================================================ */
+router.post('/', async (req, res) => {
+  const schema = z.object({
+    email: z.string().min(1),
+    domain: z.string().optional(),
+    password: z.string().min(6),
+    quota: z.coerce.number().int().min(0).default(500),
+    useAsSmtp: z.boolean().optional().default(false),
+    fromName: z.string().optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Completa usuario, dominio y una contraseña de al menos 6 caracteres' });
+  }
+  try {
+    const result = await createMailbox(parsed.data);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+/* ============================================================================
+   MASKED ALIASES (SINGLE, BATCH mail1..mail10, TOGGLE, DELETE)
+   ============================================================================ */
+router.get('/aliases', (_req, res) => {
+  res.json({ aliases: listAliases(), collectorEmail: getCollectorEmail() });
+});
+
+router.post('/aliases', async (req, res) => {
+  const body = req.body || {};
+  try {
+    if (body.batch) {
+      const batchSchema = z.object({
+        batch: z.literal(true),
+        prefix: z.string().min(1).max(32).default('mail'),
+        from: z.coerce.number().int().min(0).default(1),
+        to: z.coerce.number().int().min(1).default(10),
+        domain: z.string().optional(),
+        forwardTo: z.string().email(),
+        labelPrefix: z.string().max(60).optional().default(''),
+        tagSubject: z.boolean().optional().default(true),
+        reverseAlias: z.boolean().optional().default(true),
+      });
+      const parsed = batchSchema.safeParse(body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'Revisa prefijo, rango (ej. 1 a 10) y correo destino válido' });
+      }
+      const created = await createMaskedAliasBatch(parsed.data);
+      return res.json({ ok: true, count: created.length, aliases: created });
+    }
+
+    const singleSchema = z.object({
+      email: z.string().min(1),
+      domain: z.string().optional(),
+      forwardTo: z.string().email(),
+      label: z.string().max(80).optional().default(''),
+      tagSubject: z.boolean().optional().default(true),
+      reverseAlias: z.boolean().optional().default(true),
+    });
+    const parsed = singleSchema.safeParse(body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Indica el nombre de la máscara y un correo destino válido' });
+    }
+    const created = await createMaskedAlias(parsed.data);
+    res.json({ ok: true, alias: created });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.patch('/aliases/:email', async (req, res) => {
+  const schema = z.object({
+    forwardTo: z.string().email().optional(),
+    label: z.string().max(80).optional(),
+    active: z.boolean().optional(),
+    tagSubject: z.boolean().optional(),
+    reverseAlias: z.boolean().optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Datos inválidos para actualizar máscara' });
+  }
+  try {
+    const updated = await updateMaskedAlias(decodeURIComponent(req.params.email), parsed.data);
+    res.json({ ok: true, alias: updated });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.delete('/aliases/:email', async (req, res) => {
+  try {
+    const result = await removeMaskedAlias(decodeURIComponent(req.params.email));
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+/* ============================================================================
+   INBOX MESSAGES, SYNC & MASKED REPLIES
+   ============================================================================ */
+router.get('/messages', (req, res) => {
+  const alias = String(req.query.alias || '');
+  const limit = Number(req.query.limit) || 100;
+  const messages = listInboxMessages({ alias, limit }).map((m) => ({
+    id: m.id,
+    alias_email: m.alias_email,
+    from_email: m.from_email,
+    from_name: m.from_name,
+    to_email: m.to_email,
+    subject: m.subject,
+    snippet: (m.text || '').replace(/\s+/g, ' ').trim().slice(0, 140),
+    forwarded_to: m.forwarded_to,
+    read: Boolean(m.read),
+    attachments_count: (m.attachments || []).length,
+    replies_count: (m.replies || []).length,
+    created_at: m.created_at,
+  }));
+  res.json({ messages, imap: getImapStatus() });
+});
+
+router.get('/messages/:id', (req, res) => {
+  const msg = findInboxMessage(req.params.id);
+  if (!msg) return res.status(404).json({ error: 'Mensaje no encontrado' });
+  markInboxMessageRead(msg.id, true);
+  res.json({ message: msg });
+});
+
+router.post('/messages/:id/reply', async (req, res) => {
+  const schema = z.object({
+    text: z.string().optional(),
+    html: z.string().optional(),
+    subject: z.string().max(200).optional(),
+    fromName: z.string().max(120).optional(),
+  }).refine((d) => Boolean(d.text?.trim() || d.html?.trim()), {
+    message: 'Escribe una respuesta en text o html',
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Escribe el contenido de la respuesta' });
+  }
+  try {
+    const result = await replyToInboxMessage(req.params.id, {
+      ...parsed.data,
+      via: req.authVia || 'dashboard',
+    });
+    res.json({ ok: true, ...result, message: findInboxMessage(req.params.id) });
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message });
+  }
+});
+
+router.delete('/messages/:id', (req, res) => {
+  deleteInboxMessage(req.params.id);
+  res.json({ ok: true });
+});
+
+router.post('/sync', async (_req, res) => {
+  const result = await syncInboxNow();
+  res.status(result.ok ? 200 : 400).json({ ...result, imap: getImapStatus() });
+});
+
+/* ============================================================================
+   MIGRATION BACKUP & RESTORE (REGENERATE ON NEW SERVER)
+   ============================================================================ */
+router.get('/backup', async (req, res) => {
+  try {
+    const includePasswords = req.query.includePasswords !== 'false';
+    const backup = await exportMigrationBackup({ includePasswords });
+    res.json(backup);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post('/restore', async (req, res) => {
+  const body = req.body || {};
+  const backup = body.backup || body;
+  try {
+    const report = await restoreMigrationBackup(backup, {
+      recreateOnServer: body.recreateOnServer !== false,
+      targetDomain: body.targetDomain || '',
+      fallbackPassword: body.fallbackPassword || '',
+    });
+    res.json({ ok: true, report });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+/* ============================================================================
+   SINGLE MAILBOX MUTATIONS (KEEP LAST SO NAMED ROUTES MATCH FIRST)
+   ============================================================================ */
+router.patch('/:email/password', async (req, res) => {
+  const schema = z.object({ password: z.string().min(6) });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Contraseña de al menos 6 caracteres requerida' });
+  }
+  try {
+    const result = await updateMailboxPassword({
+      email: decodeURIComponent(req.params.email),
+      password: parsed.data.password,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.delete('/:email', async (req, res) => {
+  try {
+    const result = await removeMailbox({ email: decodeURIComponent(req.params.email) });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+module.exports = router;

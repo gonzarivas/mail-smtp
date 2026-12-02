@@ -78,10 +78,47 @@ function requireApiKey(req, res, next) {
   next();
 }
 
+function requireAdminOrApiKey(req, res, next) {
+  const header = req.headers.authorization || '';
+  const apiKeyHeader = req.headers['x-api-key'];
+  const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+
+  // 1. Check API key (X-API-Key or Bearer sm_...)
+  const rawKey = apiKeyHeader ? String(apiKeyHeader).trim() : (bearer.startsWith('sm_') ? bearer : '');
+  if (rawKey) {
+    const row = findApiKeyByHash(hashApiKey(rawKey));
+    if (!row) {
+      return res.status(401).json({ error: 'API key inválida o revocada' });
+    }
+    touchApiKey(row.id);
+    req.apiKey = row;
+    req.authVia = 'api';
+    return next();
+  }
+
+  // 2. Check Admin JWT (Bearer JWT or cookie)
+  const token = bearer || req.cookies?.admin_token;
+  if (!token) {
+    return res.status(401).json({ error: 'Autenticación requerida (sesión admin o API key)' });
+  }
+  try {
+    const payload = jwt.verify(token, ensureJwtSecret());
+    if (payload.role !== 'admin') {
+      return res.status(403).json({ error: 'Acceso denegado' });
+    }
+    req.admin = payload;
+    req.authVia = 'dashboard';
+    return next();
+  } catch {
+    return res.status(401).json({ error: 'Sesión inválida o expirada' });
+  }
+}
+
 module.exports = {
   hashApiKey,
   generateApiKey,
   signAdminToken,
   requireAdmin,
   requireApiKey,
+  requireAdminOrApiKey,
 };

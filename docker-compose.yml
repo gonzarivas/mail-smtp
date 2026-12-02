@@ -36,6 +36,7 @@ services:
       - "${MAIL_PORT_25:-25}:25"
       - "${MAIL_PORT_587:-587}:587"
       - "${MAIL_PORT_465:-465}:465"
+      - "${MAIL_PORT_993:-993}:993"
     restart: unless-stopped
     cap_add:
       - NET_ADMIN
@@ -78,7 +79,11 @@ services:
         else
           echo "DKIM key already exists for $${MAIL_DOMAIN}"
         fi
-        # Permite que la API (usuario node, solo lectura) lea el TXT público de DKIM sin exponer la clave privada
+        # Permite que la API (usuario node uid 1000) lea el TXT público de DKIM y gestione cuentas/alias sin tocar claves privadas
+        touch /tmp/docker-mailserver/postfix-accounts.cf /tmp/docker-mailserver/postfix-virtual.cf
+        chgrp 1000 /tmp/docker-mailserver /tmp/docker-mailserver/postfix-accounts.cf /tmp/docker-mailserver/postfix-virtual.cf 2>/dev/null || true
+        chmod 775 /tmp/docker-mailserver 2>/dev/null || true
+        chmod 664 /tmp/docker-mailserver/postfix-accounts.cf /tmp/docker-mailserver/postfix-virtual.cf 2>/dev/null || true
         chmod 755 /tmp/docker-mailserver/opendkim /tmp/docker-mailserver/opendkim/keys "/tmp/docker-mailserver/opendkim/keys/$${MAIL_DOMAIN}" 2>/dev/null || true
         chmod 644 "/tmp/docker-mailserver/opendkim/keys/$${MAIL_DOMAIN}"/*.txt 2>/dev/null || true
         echo "Mail init done"
@@ -115,7 +120,7 @@ services:
       AUTO_SETUP: ${AUTO_SETUP:-true}
     volumes:
       - api-data:/app/data
-      - mail-config:/mail-config:ro
+      - mail-config:/mail-config:rw
     restart: unless-stopped
     expose:
       - "${PORT:-3000}"

@@ -54,6 +54,8 @@ const setupRoutes = require('./routes/setup');
 const authRoutes = require('./routes/auth');
 const mailRoutes = require('./routes/mail');
 const adminRoutes = require('./routes/admin');
+const mailboxesRoutes = require('./routes/mailboxes');
+const { startInboxWorker } = require('./services/inbox');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -83,6 +85,7 @@ app.use('/api/setup', setupRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/mail', mailRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/mailboxes', mailboxesRoutes);
 
 const publicDir = path.join(__dirname, '..', 'public');
 app.use(express.static(publicDir));
@@ -98,6 +101,7 @@ app.use((err, _req, res, _next) => {
 });
 
 runAutoBootstrap().finally(() => {
+  startInboxWorker();
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`SMTP Mail API escuchando en puerto ${PORT}`);
     console.log(`Datos en: ${dataDir}`);

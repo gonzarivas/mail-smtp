@@ -1,0 +1,454 @@
+const { ImapFlow } = require('imapflow');
+const { simpleParser } = require('mailparser');
+const {
+  isSetupComplete,
+  getSettings,
+  getCpanelConfig,
+  getImapConfig,
+  saveImapConfig,
+  decryptSecret,
+  findStoredMailbox,
+  listAliases,
+  findAlias,
+  touchAliasReceived,
+  findInboxMessage,
+  findInboxMessageByReplyToken,
+  findInboxMessageByMessageId,
+  createInboxMessage,
+  appendInboxReply,
+} = require('../db');
+const { sendMail, extractDomain } = require('./mail');
+const { getActiveProvider } = require('./mailboxes');
+
+let syncInFlight = false;
+let pollTimer = null;
+
+function escHtml(str) {
+  return String(str ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+function resolveImapSettings() {
+  const custom = getImapConfig();
+  const settings = getSettings();
+  const cp = getCpanelConfig();
+
+  if (custom?.host && custom?.user && custom?.pass_enc) {
+    const isInternal = ['mail', 'smtp', 'localhost', '127.0.0.1'].includes(String(custom.host).toLowerCase());
+    return {
+      host: custom.host,
+      port: Number(custom.port) || (isInternal ? 143 : 993),
+      secure: custom.secure !== undefined ? Boolean(custom.secure) : !isInternal,
+      user: custom.user,
+      pass: decryptSecret(custom.pass_enc),
+      rejectUnauthorized: isInternal ? false : !Boolean(cp?.allow_self_signed),
+      enabled: custom.enabled !== false,
+    };
+  }
+
+  if (!settings || !settings.smtp_user || !settings.smtp_pass) return null;
+
+  const isInternal = ['mail', 'smtp', 'localhost', '127.0.0.1'].includes(String(settings.smtp_host).toLowerCase());
+  return {
+    host: settings.smtp_host,
+    port: isInternal ? 143 : 993,
+    secure: !isInternal,
+    user: settings.smtp_user,
+    pass: settings.smtp_pass,
+    rejectUnauthorized: isInternal ? false : !Boolean(cp?.allow_self_signed),
+    enabled: custom ? custom.enabled !== false : true,
+  };
+}
+
+function getImapStatus() {
+  const cfg = getImapConfig() || {};
+  const resolved = resolveImapSettings();
+  return {
+    configured: Boolean(resolved),
+    enabled: resolved ? resolved.enabled : false,
+    host: resolved?.host || '',
+    port: resolved?.port || null,
+    user: resolved?.user || '',
+    lastUid: cfg.last_uid || 0,
+    lastSyncAt: cfg.last_sync_at || null,
+    lastError: cfg.last_error || null,
+    syncing: syncInFlight,
+  };
+}
+
+function extractRecipientAddresses(parsed) {
+  const set = new Set();
+  const addEmail = (val) => {
+    if (!val) return;
+    const str = String(val);
+    for (const m of str.matchAll(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g)) {
+      set.add(m[0].toLowerCase());
+    }
+  };
+
+  const hdrs = parsed.headers;
+  if (hdrs) {
+    for (const key of ['x-original-to', 'delivered-to', 'envelope-to', 'x-forwarded-to']) {
+      const v = hdrs.get(key);
+      if (v) addEmail(typeof v === 'object' && v.text ? v.text : v);
+    }
+  }
+  if (parsed.to?.value) parsed.to.value.forEach((a) => addEmail(a.address));
+  if (parsed.cc?.value) parsed.cc.value.forEach((a) => addEmail(a.address));
+  return [...set];
+}
+
+function buildMaskedForwardHtml({ alias, origFromName, origFromEmail, origSubject, origHtml, origText, reverseAlias }) {
+  const fromDisplay = origFromName ? `${origFromName} <${origFromEmail}>` : origFromEmail;
+  const tagText = alias.label ? `${alias.label} (${alias.email})` : alias.email;
+  const replyTip = reverseAlias
+    ? `Para responder <strong>como ${escHtml(alias.email)}</strong> sin revelar tu correo real, simplemente pulsa <strong>Responder</strong>.`
+    : `Puedes responder como <strong>${escHtml(alias.email)}</strong> desde el panel de Dispatch.`;
+
+  const banner = `
+    <div style="font-family:Inter,Segoe UI,Arial,sans-serif;background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:12px 14px;margin:0 0 16px;color:#0f172a;font-size:13px;line-height:1.5">
+      <div style="font-weight:700;color:#1d4ed8;margin-bottom:4px">Recibido en correo enmascarado: ${escHtml(tagText)}</div>
+      <div><strong>Remitente original:</strong> ${escHtml(fromDisplay)}</div>
+      <div><strong>Asunto original:</strong> ${escHtml(origSubject)}</div>
+      <div style="margin-top:4px;color:#475569;font-size:12px">${replyTip}</div>
+    </div>
+  `;
+
+  const body = origHtml
+    ? origHtml
+    : `<pre style="font-family:inherit;white-space:pre-wrap;margin:0">${escHtml(origText || '')}</pre>`;
+
+  return `${banner}${body}`;
+}
+
+function buildMaskedForwardText({ alias, origFromName, origFromEmail, origSubject, origText }) {
+  const fromDisplay = origFromName ? `${origFromName} <${origFromEmail}>` : origFromEmail;
+  const header = [
+    `--- Recibido en máscara: ${alias.label ? `${alias.label} (${alias.email})` : alias.email} ---`,
+    `Remitente original: ${fromDisplay}`,
+    `Asunto original: ${origSubject}`,
+    `------------------------------------------------------`,
+    '',
+  ].join('\n');
+  return header + (origText || '');
+}
+
+/**
+ * Core message processor (also callable directly in tests without needing a live IMAP socket).
+ */
+async function processIncomingMessage({ uid = null, rawSource, collectorEmail = '' }) {
+  const parsed = await simpleParser(rawSource);
+
+  // Prevent any forwarding loop
+  const relayHdr = parsed.headers?.get('x-dispatch-relay');
+  if (relayHdr) return { action: 'ignored-loop' };
+
+  const messageId = String(parsed.messageId || '').trim();
+  if (messageId && findInboxMessageByMessageId(messageId)) {
+    return { action: 'duplicate' };
+  }
+
+  const fromAddr = parsed.from?.value?.[0] || {};
+  const fromEmail = String(fromAddr.address || '').trim().toLowerCase();
+  const fromName = String(fromAddr.name || '').trim();
+  const subject = String(parsed.subject || '(Sin asunto)');
+  const text = String(parsed.text || '');
+  const html = typeof parsed.html === 'string' ? parsed.html : '';
+  const recipients = extractRecipientAddresses(parsed);
+  const refsRaw = parsed.references;
+  const references = Array.isArray(refsRaw) ? refsRaw.join(' ') : String(refsRaw || '');
+
+  const rawAttachments = (parsed.attachments || []).slice(0, 10);
+  const attachmentMeta = rawAttachments.map((a) => ({
+    filename: a.filename || 'adjunto',
+    contentType: a.contentType || 'application/octet-stream',
+    size: a.size || (a.content ? a.content.length : 0),
+  }));
+  const mailAttachments = rawAttachments.map((a) => ({
+    filename: a.filename || 'adjunto',
+    content: a.content,
+    contentType: a.contentType,
+  }));
+
+  /* --- 1. Check Reverse-Alias reply: reply+<token>@<domain> --- */
+  for (const rcpt of recipients) {
+    const m = rcpt.match(/^reply\+([a-f0-9]{8,24})@(.+)$/i);
+    if (!m) continue;
+    const token = m[1].toLowerCase();
+    const orig = findInboxMessageByReplyToken(token);
+    if (!orig) continue;
+
+    // Verify sender is the authorized forward target
+    const alias = findAlias(orig.alias_email);
+    const allowedSender = (orig.forwarded_to || alias?.forward_to || '').toLowerCase();
+    if (allowedSender && fromEmail !== allowedSender) {
+      return { action: 'reverse-alias-unauthorized', fromEmail, expected: allowedSender };
+    }
+
+    const replySubject = subject.replace(/^(\[[^\]]+\]\s*)+/, '').trim() || `Re: ${orig.subject}`;
+    const result = await sendMaskedReply(orig, {
+      text,
+      html,
+      subject: replySubject,
+      attachments: mailAttachments,
+      via: 'reverse-alias',
+    });
+    return { action: 'reverse-alias-sent', messageId: result.messageId, origId: orig.id };
+  }
+
+  /* --- 2. Check if addressed to a configured masked alias --- */
+  const aliases = listAliases();
+  const matchedAlias = aliases.find((a) => recipients.includes(a.email));
+
+  if (matchedAlias) {
+    if (!matchedAlias.active) {
+      return { action: 'alias-paused', alias: matchedAlias.email };
+    }
+
+    const stored = createInboxMessage({
+      uid,
+      mailbox: collectorEmail,
+      aliasEmail: matchedAlias.email,
+      fromEmail,
+      fromName,
+      toEmail: matchedAlias.email,
+      subject,
+      text,
+      html,
+      attachments: attachmentMeta,
+      messageId,
+      references,
+      forwardedTo: matchedAlias.forward_to,
+    });
+    touchAliasReceived(matchedAlias.email);
+
+    // Forward to real destination preserving all original info + masked Reply-To
+    // (X-Dispatch-Relay: 1 prevents any loop even if forward_to === collectorEmail)
+    if (matchedAlias.forward_to) {
+      const prefix = matchedAlias.label
+        ? `[${matchedAlias.label} · ${matchedAlias.email}]`
+        : `[${matchedAlias.email}]`;
+      const fwdSubject = matchedAlias.tag_subject ? `${prefix} ${subject}` : subject;
+      const domain = extractDomain(matchedAlias.email);
+      const replyToAddr = matchedAlias.reverse_alias
+        ? `reply+${stored.reply_token}@${domain}`
+        : fromEmail;
+
+      await sendMail({
+        to: matchedAlias.forward_to,
+        subject: fwdSubject,
+        html: buildMaskedForwardHtml({
+          alias: matchedAlias,
+          origFromName: fromName,
+          origFromEmail: fromEmail,
+          origSubject: subject,
+          origHtml: html,
+          origText: text,
+          reverseAlias: matchedAlias.reverse_alias,
+        }),
+        text: buildMaskedForwardText({
+          alias: matchedAlias,
+          origFromName: fromName,
+          origFromEmail: fromEmail,
+          origSubject: subject,
+          origText: text,
+        }),
+        replyTo: replyToAddr,
+        fromName: fromName ? `${fromName} vía ${matchedAlias.email}` : matchedAlias.email,
+        attachments: mailAttachments,
+        headers: {
+          'X-Dispatch-Relay': '1',
+          'X-Dispatch-Alias': matchedAlias.email,
+          'X-Dispatch-Original-From': fromEmail,
+        },
+      });
+    }
+
+    return { action: 'alias-forwarded', id: stored.id, alias: matchedAlias.email, forwardedTo: matchedAlias.forward_to };
+  }
+
+  /* --- 3. Direct email to collector mailbox --- */
+  const primaryTo = recipients[0] || collectorEmail;
+  const stored = createInboxMessage({
+    uid,
+    mailbox: collectorEmail,
+    aliasEmail: primaryTo,
+    fromEmail,
+    fromName,
+    toEmail: primaryTo,
+    subject,
+    text,
+    html,
+    attachments: attachmentMeta,
+    messageId,
+    references,
+    forwardedTo: null,
+  });
+
+  return { action: 'inbox-stored', id: stored.id, to: primaryTo };
+}
+
+/**
+ * Replies to any stored inbox message sending FROM the original receiving address (masked alias or mailbox).
+ */
+async function sendMaskedReply(orig, { text = '', html = '', subject = '', fromName = '', attachments = [], via = 'dashboard' }) {
+  if (!orig) throw new Error('Mensaje original no encontrado');
+  if (!orig.from_email) throw new Error('El mensaje original no tiene remitente al cual responder');
+  if (!text && !html) throw new Error('Escribe un mensaje de respuesta');
+
+  const senderEmail = orig.alias_email || orig.to_email;
+  const alias = findAlias(senderEmail);
+  const replySubject = subject?.trim() || (orig.subject.toLowerCase().startsWith('re:') ? orig.subject : `Re: ${orig.subject}`);
+  const refs = [orig.references, orig.message_id].filter(Boolean).join(' ').trim();
+
+  // If the sender address is a real stored mailbox with its own password (helpful on strict cPanel hosts),
+  // authenticate as that mailbox so Exim never rejects the From: header!
+  let authOverride = null;
+  const storedMb = findStoredMailbox(senderEmail);
+  if (storedMb?.password_enc && getActiveProvider() === 'cpanel') {
+    const mbPass = decryptSecret(storedMb.password_enc);
+    if (mbPass) {
+      authOverride = { smtp_user: senderEmail, smtp_pass: mbPass };
+    }
+  }
+
+  const resolvedFromName = fromName?.trim() || alias?.label || senderEmail.split('@')[0];
+
+  const result = await sendMail({
+    to: orig.from_email,
+    fromEmail: senderEmail,
+    fromName: resolvedFromName,
+    subject: replySubject,
+    text: text || undefined,
+    html: html || (text ? `<div style="font-family:Inter,Segoe UI,Arial,sans-serif;line-height:1.55">${escHtml(text).replace(/\n/g, '<br/>')}</div>` : undefined),
+    inReplyTo: orig.message_id || undefined,
+    references: refs || undefined,
+    attachments,
+    headers: {
+      'X-Dispatch-Relay': '1',
+      'X-Dispatch-Alias': senderEmail,
+    },
+    authOverride,
+  });
+
+  appendInboxReply(orig.id, {
+    fromEmail: senderEmail,
+    toEmail: orig.from_email,
+    subject: replySubject,
+    text: text || '(Respuesta HTML)',
+    messageId: result.messageId,
+    via,
+  });
+
+  return {
+    ...result,
+    from: senderEmail,
+    to: orig.from_email,
+    subject: replySubject,
+  };
+}
+
+async function replyToInboxMessage(id, payload) {
+  const orig = findInboxMessage(id);
+  if (!orig) throw Object.assign(new Error('Mensaje no encontrado'), { status: 404 });
+  return sendMaskedReply(orig, payload);
+}
+
+/**
+ * Connects to the collector mailbox via IMAP and processes any new unseen/higher-UID emails.
+ */
+async function syncInboxNow() {
+  if (syncInFlight) return { ok: true, skipped: true, processed: 0 };
+  const cfg = resolveImapSettings();
+  if (!cfg || !cfg.host || !cfg.user || !cfg.pass) {
+    return { ok: false, error: 'IMAP no configurado todavía' };
+  }
+
+  syncInFlight = true;
+  let processed = 0;
+  let maxUid = getImapConfig()?.last_uid || 0;
+
+  const client = new ImapFlow({
+    host: cfg.host,
+    port: cfg.port,
+    secure: cfg.secure,
+    auth: { user: cfg.user, pass: cfg.pass },
+    tls: { rejectUnauthorized: cfg.rejectUnauthorized },
+    logger: false,
+    connectionTimeout: 12000,
+    greetingTimeout: 10000,
+    socketTimeout: 20000,
+  });
+
+  try {
+    await client.connect();
+    const lock = await client.getMailboxLock('INBOX');
+    try {
+      const range = maxUid > 0 ? `${maxUid + 1}:*` : '1:*';
+      const uids = await client.search(maxUid > 0 ? { uid: range } : { all: true }, { uid: true });
+      const recentUids = (uids || []).filter((u) => u > maxUid).slice(-40);
+
+      for (const uid of recentUids) {
+        const msg = await client.fetchOne(uid, { source: true, uid: true }, { uid: true });
+        if (msg?.source) {
+          try {
+            await processIncomingMessage({
+              uid: msg.uid,
+              rawSource: msg.source,
+              collectorEmail: cfg.user.toLowerCase(),
+            });
+            processed++;
+          } catch (err) {
+            console.error(`Error procesando mensaje IMAP UID ${uid}:`, err.message);
+          }
+        }
+        if (uid > maxUid) maxUid = uid;
+      }
+    } finally {
+      lock.release();
+    }
+
+    await client.logout().catch(() => {});
+    saveImapConfig({
+      last_uid: maxUid,
+      last_sync_at: new Date().toISOString(),
+      last_error: null,
+    });
+    return { ok: true, processed, lastUid: maxUid };
+  } catch (err) {
+    saveImapConfig({
+      last_sync_at: new Date().toISOString(),
+      last_error: err.message || 'Error al conectar por IMAP',
+    });
+    return { ok: false, error: err.message || 'Error al conectar por IMAP' };
+  } finally {
+    syncInFlight = false;
+    try { client.close(); } catch {}
+  }
+}
+
+function startInboxWorker() {
+  if (pollTimer) return;
+  const intervalMs = Math.max(10000, Number(process.env.INBOX_POLL_MS) || 25000);
+  pollTimer = setInterval(() => {
+    if (!isSetupComplete()) return;
+    const cfg = resolveImapSettings();
+    if (!cfg || !cfg.enabled) return;
+    // Only auto-poll when user has aliases or explicitly enabled inbox polling
+    if (!listAliases().length && !getImapConfig()?.enabled) return;
+    syncInboxNow().catch(() => {});
+  }, intervalMs);
+  if (pollTimer.unref) pollTimer.unref();
+}
+
+module.exports = {
+  resolveImapSettings,
+  getImapStatus,
+  processIncomingMessage,
+  replyToInboxMessage,
+  syncInboxNow,
+  startInboxWorker,
+};

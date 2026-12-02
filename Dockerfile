@@ -1,6 +1,6 @@
 FROM node:20-alpine
 
-RUN apk add --no-cache su-exec
+RUN apk add --no-cache su-exec openssl
 
 WORKDIR /app
 
