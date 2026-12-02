@@ -3185,98 +3185,223 @@ table.data-table tbody tr:last-child td {
   line-height: 1.35;
 }
 
-/* Interactive API Operation Selector */
-.api-op-groups {
+/* Interactive API Explorer (2-Column Stripe / Resend Style) */
+.api-explorer {
+  display: grid;
+  grid-template-columns: 268px minmax(0, 1fr);
+  min-height: 620px;
+}
+@media (max-width: 960px) {
+  .api-explorer {
+    grid-template-columns: 1fr;
+  }
+}
+
+.api-sidebar {
+  border-right: 1px solid var(--line);
+  background: var(--bg-subtle);
+  padding: 1rem 0.75rem;
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
-  margin-bottom: 1.1rem;
+  gap: 1.1rem;
 }
-.api-op-group {
+@media (max-width: 960px) {
+  .api-sidebar {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    padding: 0.9rem;
+  }
+}
+
+.api-nav-section {
   display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+}
+.api-nav-heading {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  padding: 0 0.55rem 0.32rem;
+}
+.api-nav-item {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
   align-items: center;
   gap: 0.5rem;
-  flex-wrap: wrap;
+  width: 100%;
+  text-align: left;
+  padding: 0.44rem 0.55rem;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-family: var(--font);
+  font-size: 0.81rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
-.api-op-group-label {
-  font-size: 0.7rem;
+.api-nav-item:hover {
+  background: var(--surface);
+  color: var(--ink);
+}
+.api-nav-item.active {
+  background: var(--surface);
+  border-color: var(--accent-border);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--shadow-xs);
+}
+.api-nav-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.api-method-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--mono);
+  font-size: 0.63rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 0.15rem 0.32rem;
+  border-radius: 5px;
+  line-height: 1.2;
+}
+.api-method-tag.tag-get {
+  background: var(--ok-soft);
+  color: var(--ok);
+  border: 1px solid var(--ok-border);
+}
+.api-method-tag.tag-post {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+}
+.api-method-tag.tag-patch {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border: 1px solid var(--warn-border);
+}
+.api-method-tag.tag-delete {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border: 1px solid var(--danger-border);
+}
+
+.api-workspace {
+  padding: 1.4rem 1.6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  min-width: 0;
+}
+@media (max-width: 640px) {
+  .api-workspace {
+    padding: 1.1rem;
+  }
+}
+
+.api-workspace-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--line-subtle);
+}
+.api-workspace-title {
+  min-width: 220px;
+  flex: 1;
+}
+.api-workspace-title h2 {
+  margin: 0;
+  font-family: var(--display);
+  font-size: 1.12rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+.api-workspace-title p {
+  margin: 0.28rem 0 0;
+  font-size: 0.83rem;
+  color: var(--ink-secondary);
+  line-height: 1.5;
+}
+.api-auth-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.3rem;
+  flex-shrink: 0;
+}
+@media (max-width: 640px) {
+  .api-auth-box {
+    align-items: flex-start;
+  }
+}
+.api-auth-caption {
+  font-size: 0.68rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--muted);
-  min-width: 92px;
 }
-.api-op-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.36rem 0.68rem;
-  font-family: var(--font);
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--ink-secondary);
-  background: var(--bg-subtle);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-.api-op-btn:hover {
-  border-color: var(--accent-border);
-  color: var(--ink);
-}
-.api-op-btn.active {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
-}
-.api-op-desc {
-  margin: 0 0 0.85rem;
-  font-size: 0.83rem;
-  color: var(--ink-secondary);
-  line-height: 1.5;
+
+.api-workspace .endpoint-bar {
+  margin-bottom: 0;
 }
 .method-pill.method-get { background: var(--ok); }
 .method-pill.method-post { background: var(--accent); }
 .method-pill.method-patch { background: var(--warn); }
 .method-pill.method-delete { background: var(--danger); }
 
-.api-ref-row {
-  cursor: pointer;
-  transition: background 0.14s ease;
+.api-subblock {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
 }
-.api-ref-row:hover {
-  background: var(--bg-subtle);
-}
-.api-ref-row.active {
-  background: var(--accent-soft);
-}
-.api-response-box {
-  margin-top: 1rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  background: var(--code-bg, #0f172a);
-}
-.api-response-bar {
+.api-subblock-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0.45rem 0.85rem;
-  background: rgba(255, 255, 255, 0.04);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  gap: 0.5rem;
+}
+.api-subblock-title {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.api-params-wrap {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.code-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-family: var(--mono);
   font-size: 0.74rem;
   font-weight: 600;
-  color: #cbd5e1;
+  color: #6ee7b7;
 }
-.api-response-box pre {
-  margin: 0;
-  padding: 0.85rem 1rem;
-  overflow-x: auto;
-  font-family: var(--mono);
-  font-size: 0.78rem;
-  line-height: 1.55;
-  color: #e2e8f0;
+.code-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
 }
 
 /* Spacing utilities */

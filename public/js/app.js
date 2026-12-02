@@ -254,7 +254,8 @@ function passwordScore(pw) {
 }
 
 function publicBase() {
-  return state.overview?.publicUrl || window.location.origin;
+  const raw = state.overview?.publicUrl || window.location.origin;
+  return String(raw || '').replace(/^(https:\/\/[^/]+):3000$/i, '$1');
 }
 
 function cleanDomain(raw) {
@@ -705,7 +706,7 @@ function codeExamples(opArg) {
 }
 
 function highlightCode(raw) {
-  const tokenRegex = /(\/\/[^\n]*)|("(?:\\.|[^"\\])*")|(\b(?:const|await|async|export|function|return|if|throw|new|import|from|using|var|echo|print)\b)|(\s-[A-Za-z]\b)/g;
+  const tokenRegex = /(\/\/[^\n]*)|("(?:\\.|[^"\\])*"(?=\s*:))|("(?:\\.|[^"\\])*")|(\b(?:const|await|async|export|function|return|if|throw|new|import|from|using|var|echo|print|true|false|null|True|False|None)\b|\b\d+\b)|(\s-[A-Za-z]\b)/g;
   let out = '';
   let lastIndex = 0;
   let m;
@@ -713,8 +714,9 @@ function highlightCode(raw) {
     if (m.index > lastIndex) {
       out += esc(raw.slice(lastIndex, m.index));
     }
-    const [full, comment, str, kw, flag] = m;
+    const [full, comment, jsonKey, str, kw, flag] = m;
     if (comment) out += `<span class="tok-com">${esc(comment)}</span>`;
+    else if (jsonKey) out += `<span class="tok-key">${esc(jsonKey)}</span>`;
     else if (str) out += `<span class="tok-str">${esc(str)}</span>`;
     else if (kw) out += `<span class="tok-kw">${esc(kw)}</span>`;
     else if (flag) out += `<span class="tok-flag">${esc(flag)}</span>`;
@@ -2364,129 +2366,108 @@ function renderPortalSection(o, s) {
     const activeOp = getActiveApiOp();
     const examples = codeExamples(activeOp);
     const rawCode = examples[state.lang] || examples.curl;
+    const rawResponse = JSON.stringify(activeOp.response, null, 2);
     const endpoint = `${publicBase()}${activeOp.path}`;
     const groups = [...new Set(ops.map((item) => item.group))];
-    const methodBadgeClass = (m) => {
-      if (m === 'GET') return 'badge-ok';
-      if (m === 'PATCH') return 'badge-warn';
-      if (m === 'DELETE') return 'badge-danger';
-      return 'badge-info';
-    };
 
     return `
       <div class="card" id="api-playground-card">
-        <div class="card-header">
-          <div>
-            <h2>Explorador y Ejemplos de API</h2>
-            <p>Elige cualquier operación para ver la URL, el código listo para copiar y la respuesta. Autenticación con <code>Authorization: Bearer &lt;key&gt;</code> o <code>X-API-Key: &lt;key&gt;</code>.</p>
-          </div>
-          <div class="filter-pills" role="group" aria-label="Formato de autenticación">
-            <button type="button" class="filter-pill ${state.authStyle !== 'apikey' ? 'active' : ''}" data-auth-style="bearer">Bearer Token</button>
-            <button type="button" class="filter-pill ${state.authStyle === 'apikey' ? 'active' : ''}" data-auth-style="apikey">X-API-Key</button>
-          </div>
-        </div>
-        <div class="card-body">
-          <div class="api-op-groups">
+        <div class="api-explorer">
+          <aside class="api-sidebar" aria-label="Operaciones de API">
             ${groups.map((grp) => `
-              <div class="api-op-group">
-                <span class="api-op-group-label">${esc(grp)}</span>
+              <div class="api-nav-section">
+                <div class="api-nav-heading">${esc(grp)}</div>
                 ${ops.filter((item) => item.group === grp).map((item) => `
-                  <button type="button" class="api-op-btn ${item.id === activeOp.id ? 'active' : ''}" data-api-op="${esc(item.id)}">
-                    <span>${esc(item.label)}</span>
+                  <button type="button" class="api-nav-item ${item.id === activeOp.id ? 'active' : ''}" data-api-op="${esc(item.id)}">
+                    <span class="api-method-tag tag-${esc(item.method.toLowerCase())}">${esc(item.method)}</span>
+                    <span class="api-nav-label">${esc(item.label)}</span>
                   </button>
                 `).join('')}
               </div>
             `).join('')}
-          </div>
+          </aside>
 
-          <p class="api-op-desc">${esc(activeOp.description)}</p>
-
-          <div class="endpoint-bar">
-            <span class="method-pill method-${esc(activeOp.method.toLowerCase())}">${esc(activeOp.method)}</span>
-            <span class="endpoint-url">${esc(endpoint)}</span>
-            <button type="button" class="btn btn-secondary btn-sm" data-copy-endpoint="${esc(endpoint)}">${ICONS.copy} Copiar URL</button>
-          </div>
-
-          <div class="code-window">
-            <div class="code-window-bar">
-              <div class="lang-tabs" role="tablist">
-                ${Object.keys(examples).map((k) => `
-                  <button type="button" role="tab" aria-selected="${state.lang === k}" class="lang-tab ${state.lang === k ? 'active' : ''}" data-lang="${k}">${esc(LANG_LABELS[k] || k)}</button>
-                `).join('')}
+          <div class="api-workspace">
+            <div class="api-workspace-head">
+              <div class="api-workspace-title">
+                <h2>${esc(activeOp.label)}</h2>
+                <p>${esc(activeOp.description)}</p>
               </div>
-              <button type="button" class="copy-code-btn" data-action="copy-code">${ICONS.copy} Copiar código</button>
+              <div class="api-auth-box">
+                <span class="api-auth-caption">Autenticación</span>
+                <div class="filter-pills" role="group" aria-label="Formato de autenticación">
+                  <button type="button" class="filter-pill ${state.authStyle !== 'apikey' ? 'active' : ''}" data-auth-style="bearer">Bearer Token</button>
+                  <button type="button" class="filter-pill ${state.authStyle === 'apikey' ? 'active' : ''}" data-auth-style="apikey">X-API-Key</button>
+                </div>
+              </div>
             </div>
-            <pre><code id="code-sample-visual">${highlightCode(rawCode)}</code></pre>
-          </div>
 
-          <div class="api-response-box">
-            <div class="api-response-bar">
-              <span>Respuesta JSON esperada (200 OK)</span>
+            <div class="endpoint-bar">
+              <span class="method-pill method-${esc(activeOp.method.toLowerCase())}">${esc(activeOp.method)}</span>
+              <span class="endpoint-url">${esc(endpoint)}</span>
+              <button type="button" class="btn btn-secondary btn-sm" data-copy-endpoint="${esc(endpoint)}">${ICONS.copy} Copiar URL</button>
             </div>
-            <pre><code>${highlightCode(JSON.stringify(activeOp.response, null, 2))}</code></pre>
-          </div>
-        </div>
-      </div>
 
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2>Parámetros de <code>${esc(activeOp.method)} ${esc(activeOp.path.split('?')[0])}</code></h2>
-            <p>Campos aceptados para <strong>${esc(activeOp.label)}</strong>.</p>
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table class="schema-table">
-            <thead>
-              <tr>
-                <th>Campo</th>
-                <th>Tipo</th>
-                <th>Requisito</th>
-                <th>Descripción</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${activeOp.fields.map((f) => `
-                <tr>
-                  <td><code>${esc(f.name)}</code></td>
-                  <td><span class="type-pill">${esc(f.type)}</span></td>
-                  <td><span class="badge badge-${esc(f.reqKind || 'neutral')}">${esc(f.req)}</span></td>
-                  <td>${esc(f.desc)}</td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      </div>
+            <div class="api-subblock">
+              <div class="api-subblock-head">
+                <span class="api-subblock-title">Ejemplo de llamada</span>
+              </div>
+              <div class="code-window">
+                <div class="code-window-bar">
+                  <div class="lang-tabs" role="tablist">
+                    ${Object.keys(examples).map((k) => `
+                      <button type="button" role="tab" aria-selected="${state.lang === k}" class="lang-tab ${state.lang === k ? 'active' : ''}" data-lang="${k}">${esc(LANG_LABELS[k] || k)}</button>
+                    `).join('')}
+                  </div>
+                  <button type="button" class="copy-code-btn" data-action="copy-code">${ICONS.copy} Copiar código</button>
+                </div>
+                <pre><code id="code-sample-visual">${highlightCode(rawCode)}</code></pre>
+              </div>
+            </div>
 
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2>Todos los Endpoints disponibles</h2>
-            <p>Haz clic en cualquier fila para cargar su ejemplo en <code>cURL</code>, <code>JavaScript</code>, <code>Node.js</code>, <code>Python</code>, <code>PHP</code> o <code>C#</code>.</p>
+            <div class="api-subblock">
+              <div class="api-subblock-head">
+                <span class="api-subblock-title">Parámetros (${esc(activeOp.method)} ${esc(activeOp.path.split('?')[0])})</span>
+              </div>
+              <div class="api-params-wrap">
+                <div class="table-wrap">
+                  <table class="schema-table">
+                    <thead>
+                      <tr>
+                        <th>Campo</th>
+                        <th>Tipo</th>
+                        <th>Requisito</th>
+                        <th>Descripción</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${activeOp.fields.map((f) => `
+                        <tr>
+                          <td><code>${esc(f.name)}</code></td>
+                          <td><span class="type-pill">${esc(f.type)}</span></td>
+                          <td><span class="badge badge-${esc(f.reqKind || 'neutral')}">${esc(f.req)}</span></td>
+                          <td>${esc(f.desc)}</td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div class="api-subblock">
+              <div class="api-subblock-head">
+                <span class="api-subblock-title">Respuesta esperada</span>
+              </div>
+              <div class="code-window">
+                <div class="code-window-bar">
+                  <span class="code-status-pill"><span class="code-status-dot"></span> 200 OK · application/json</span>
+                  <button type="button" class="copy-code-btn" data-action="copy-response">${ICONS.copy} Copiar JSON</button>
+                </div>
+                <pre><code>${highlightCode(rawResponse)}</code></pre>
+              </div>
+            </div>
           </div>
-        </div>
-        <div class="table-wrap">
-          <table class="schema-table">
-            <thead>
-              <tr>
-                <th>Método</th>
-                <th>Endpoint</th>
-                <th>Operación</th>
-                <th>Descripción</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${ops.map((item) => `
-                <tr class="api-ref-row ${item.id === activeOp.id ? 'active' : ''}" data-api-op="${esc(item.id)}" data-scroll-top="1">
-                  <td><span class="badge ${methodBadgeClass(item.method)}">${esc(item.method)}</span></td>
-                  <td><code>${esc(item.path.split('?')[0])}</code></td>
-                  <td><strong>${esc(item.label)}</strong></td>
-                  <td>${esc(item.description)}</td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
         </div>
       </div>
     `;
@@ -4144,6 +4125,12 @@ function bindDashboard() {
     const examples = codeExamples();
     const raw = examples[state.lang] || examples.curl;
     copyToClipboard(raw, e.currentTarget, 'Código copiado');
+  });
+
+  app.querySelector('[data-action="copy-response"]')?.addEventListener('click', (e) => {
+    const activeOp = getActiveApiOp();
+    const raw = JSON.stringify(activeOp.response, null, 2);
+    copyToClipboard(raw, e.currentTarget, 'Respuesta JSON copiada');
   });
 
   app.querySelector('[data-action="copy-key"]')?.addEventListener('click', (e) => {

@@ -16,10 +16,14 @@ function resolvePublicUrl() {
     process.env.SERVICE_FQDN_API ||
     process.env.COOLIFY_URL ||
     ''
-  ).trim();
+  ).split(',')[0].trim();
   if (!raw) return '';
-  if (/^https?:\/\//i.test(raw)) return raw.replace(/\/+$/, '');
-  return `https://${raw.replace(/\/+$/, '')}`;
+  let url = /^https?:\/\//i.test(raw) ? raw.replace(/\/+$/, '') : `https://${raw.replace(/\/+$/, '')}`;
+  // Coolify SERVICE_FQDN_*_3000 appends internal container port :3000 even when TLS is terminated on 443
+  if (/^https:\/\/[^/]+:3000$/i.test(url)) {
+    url = url.replace(/:3000$/i, '');
+  }
+  return url;
 }
 
 function getMailConfigDir() {
