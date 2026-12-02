@@ -300,7 +300,8 @@ router.post('/complete', async (req, res) => {
       allowSelfSigned: creds.allowSelfSigned,
     });
 
-    const primaryDomain = extractDomain(data.domain) || cpDomains[0];
+    const requestedDom = extractDomain(data.domain);
+    const primaryDomain = (requestedDom && cpDomains.includes(requestedDom)) ? requestedDom : cpDomains[0];
     saveSettings({
       provider: 'cpanel',
       configured_providers: ['cpanel'],

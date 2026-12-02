@@ -1880,26 +1880,27 @@ function renderWizard() {
   /* --- STEP 5: Admin --- */
   if (w.step === 5) {
     const pwInfo = passwordScore(w.adminPassword);
+    const isCpanelToken = w.path === 'cpanel' && w.cpanelMode !== 'manual';
     body = `
       <div class="wizard-body">
         <div class="step-header">
-          <div class="step-kicker">Paso 5 · Acceso administrador</div>
+          <div class="step-kicker">${isCpanelToken ? 'Paso 3' : 'Paso 5'} · Acceso administrador</div>
           <h2>Crea tu cuenta del panel</h2>
-          <p>Usarás estas credenciales para iniciar sesión en Dispatch, rotar API keys, enviar correos de prueba y consultar logs.</p>
+          <p>Usarás estas credenciales para iniciar sesión, administrar claves API, buzones, máscaras y logs.</p>
         </div>
 
         <div class="review-summary">
           <div class="review-item">
-            <span>Servidor SMTP</span>
-            <strong title="${esc(w.smtpHost)}:${esc(w.smtpPort)}">${esc(w.smtpHost || 'mail')}:${esc(w.smtpPort || 587)}</strong>
+            <span>${isCpanelToken ? 'Conexión cPanel' : 'Servidor SMTP'}</span>
+            <strong title="${esc(isCpanelToken ? w.cpanelUrl : `${w.smtpHost}:${w.smtpPort}`)}">${esc(isCpanelToken ? (w.cpanelUrl || 'cPanel API') : `${w.smtpHost || 'mail'}:${w.smtpPort || 587}`)}</strong>
           </div>
           <div class="review-item">
             <span>Remitente</span>
-            <strong title="${esc(fromEmailPreview())}">${esc(fromEmailPreview())}</strong>
+            <strong title="${esc(isCpanelToken ? 'sistema@<dominio-cpanel>' : fromEmailPreview())}">${esc(isCpanelToken ? 'Automático (sistema@)' : fromEmailPreview())}</strong>
           </div>
           <div class="review-item">
             <span>Dominio</span>
-            <strong title="${esc(cleanDomain(w.domain))}">${esc(cleanDomain(w.domain) || '—')}</strong>
+            <strong title="${esc(isCpanelToken ? 'Detectado de cPanel' : cleanDomain(w.domain))}">${esc(isCpanelToken ? 'Auto-detectado de cPanel' : (cleanDomain(w.domain) || '—'))}</strong>
           </div>
         </div>
 
@@ -2317,9 +2318,13 @@ function bindWizard() {
       }
 
       if (action === 'prev') {
-        state.wizard.step = Math.max(1, state.wizard.step - 1);
-        if (state.wizard.step === 3 && state.wizard.path === 'cpanel') {
+        if (state.wizard.step === 5 && state.wizard.path === 'cpanel' && state.wizard.cpanelMode !== 'manual') {
           state.wizard.step = 2;
+        } else {
+          state.wizard.step = Math.max(1, state.wizard.step - 1);
+          if (state.wizard.step === 3 && state.wizard.path === 'cpanel') {
+            state.wizard.step = 2;
+          }
         }
         renderWizard();
         return;
