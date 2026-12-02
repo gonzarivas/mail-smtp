@@ -30,6 +30,7 @@ const state = {
     preflightLoading: false,
   },
   dashTab: 'api',
+  apiOp: 'send',
   lang: 'curl',
   authStyle: 'bearer', // bearer | apikey
   dnsBundle: null,
@@ -292,12 +293,359 @@ function bindPasswordToggles(root = app) {
 }
 
 /* ============================================================================
-   CODE EXAMPLES & LIGHTWEIGHT SAFE SYNTAX HIGHLIGHTER
+   API OPERATIONS CATALOG, CODE EXAMPLES & SAFE SYNTAX HIGHLIGHTER
    ============================================================================ */
-function codeExamples() {
+function apiSampleDomain() {
+  const from = state.overview?.settings?.fromEmail || '';
+  if (from.includes('@')) return from.split('@')[1].trim().toLowerCase();
+  if (state.hub?.domains?.length) return state.hub.domains[0];
+  return 'tudominio.com';
+}
+
+function getApiOperations() {
+  const dom = apiSampleDomain();
+  const from = state.overview?.settings?.fromEmail || `noreply@${dom}`;
+
+  return [
+    {
+      id: 'send',
+      group: 'Envío',
+      label: 'Enviar correo',
+      method: 'POST',
+      path: '/api/mail/send',
+      description: 'Envía un correo transaccional o HTML usando tu proveedor SMTP activo (Coolify, cPanel o externo).',
+      payload: {
+        to: 'destino@ejemplo.com',
+        subject: 'Hola desde Dispatch',
+        html: `<h1>Funciona</h1><p>Enviado desde ${from}.</p>`,
+        text: `Funciona. Enviado desde ${from}.`,
+      },
+      response: { ok: true, messageId: `<abc123@${dom}>` },
+      fields: [
+        { name: 'to', type: 'string | string[]', req: 'Requerido', reqKind: 'info', desc: 'Dirección o lista de destinatarios válidos.' },
+        { name: 'subject', type: 'string', req: 'Requerido', reqKind: 'info', desc: 'Asunto del correo (máximo 200 caracteres).' },
+        { name: 'html', type: 'string', req: 'html o text', reqKind: 'neutral', desc: 'Contenido en formato HTML del mensaje.' },
+        { name: 'text', type: 'string', req: 'html o text', reqKind: 'neutral', desc: 'Versión en texto plano (recomendada junto con HTML).' },
+        { name: 'replyTo', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Correo alternativo al que llegarán las respuestas.' },
+      ],
+    },
+    {
+      id: 'create-alias-batch',
+      group: 'Máscaras',
+      label: 'Crear lote (mail1..10)',
+      method: 'POST',
+      path: '/api/mailboxes/aliases',
+      description: `Crea múltiples correos enmascarados en una sola llamada (ej. mail1@${dom} hasta mail10@${dom}) reenviando todos a admin@${dom} con etiqueta y respuesta enmascarada.`,
+      payload: {
+        batch: true,
+        prefix: 'mail',
+        from: 1,
+        to: 10,
+        domain: dom,
+        forwardTo: `admin@${dom}`,
+        labelPrefix: 'Canal',
+        tagSubject: true,
+        reverseAlias: true,
+      },
+      response: {
+        ok: true,
+        count: 10,
+        aliases: [{ email: `mail1@${dom}`, forward_to: `admin@${dom}`, label: 'Canal 1', active: true }],
+      },
+      fields: [
+        { name: 'batch', type: 'boolean', req: 'true', reqKind: 'info', desc: 'Activa la creación secuencial en lote.' },
+        { name: 'prefix', type: 'string', req: 'Requerido', reqKind: 'info', desc: 'Prefijo del correo (ej. "mail" genera mail1, mail2…).' },
+        { name: 'from / to', type: 'number', req: 'Requerido', reqKind: 'info', desc: 'Rango numérico (ej. from: 1, to: 10; máximo 100 por llamada).' },
+        { name: 'domain', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Dominio donde se crean las máscaras (por defecto el dominio activo).' },
+        { name: 'forwardTo', type: 'string', req: 'Requerido', reqKind: 'info', desc: 'Buzón real donde recibirás todos los correos (ej. admin@dominio.com).' },
+        { name: 'labelPrefix', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Etiqueta visible en el asunto/banner (ej. "Canal" → "Canal 1").' },
+        { name: 'tagSubject', type: 'boolean', req: 'Opcional', reqKind: 'neutral', desc: 'Agrega [Etiqueta · mail3@dominio.com] al asunto reenviado (default: true).' },
+        { name: 'reverseAlias', type: 'boolean', req: 'Opcional', reqKind: 'neutral', desc: 'Genera Reply-To enmascarado para responder desde tu cliente de correo (default: true).' },
+      ],
+    },
+    {
+      id: 'create-alias',
+      group: 'Máscaras',
+      label: 'Crear 1 máscara',
+      method: 'POST',
+      path: '/api/mailboxes/aliases',
+      description: 'Crea un correo enmascarado individual que guarda el mensaje original completo y reenvía con identificación de máscara.',
+      payload: {
+        email: 'ventas',
+        domain: dom,
+        forwardTo: `admin@${dom}`,
+        label: 'Ventas Web',
+        tagSubject: true,
+        reverseAlias: true,
+      },
+      response: {
+        ok: true,
+        alias: { email: `ventas@${dom}`, forward_to: `admin@${dom}`, label: 'Ventas Web', active: true },
+      },
+      fields: [
+        { name: 'email', type: 'string', req: 'Requerido', reqKind: 'info', desc: 'Nombre local ("ventas") o dirección completa ("ventas@dominio.com").' },
+        { name: 'domain', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Dominio si solo enviaste el usuario en email.' },
+        { name: 'forwardTo', type: 'string', req: 'Requerido', reqKind: 'info', desc: 'Correo real al que se reenvía el mensaje con banner de origen.' },
+        { name: 'label', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Etiqueta descriptiva para identificar la máscara.' },
+        { name: 'tagSubject / reverseAlias', type: 'boolean', req: 'Opcional', reqKind: 'neutral', desc: 'Activa prefijo en asunto y respuesta por Reverse-Alias (default: true).' },
+      ],
+    },
+    {
+      id: 'update-alias',
+      group: 'Máscaras',
+      label: 'Pausar / editar máscara',
+      method: 'PATCH',
+      path: `/api/mailboxes/aliases/mail3@${dom}`,
+      description: 'Pausa o reactiva una máscara, cambia su correo destino o actualiza su etiqueta en Coolify o cPanel.',
+      payload: {
+        active: false,
+        forwardTo: `admin@${dom}`,
+        label: 'Campaña pausada',
+      },
+      response: { ok: true, alias: { email: `mail3@${dom}`, active: false, label: 'Campaña pausada' } },
+      fields: [
+        { name: ':email (URL)', type: 'string', req: 'Requerido', reqKind: 'info', desc: 'Dirección de la máscara (ej. mail3@dominio.com).' },
+        { name: 'active', type: 'boolean', req: 'Opcional', reqKind: 'neutral', desc: 'false pausa la recepción en el servidor; true la reactiva.' },
+        { name: 'forwardTo / label', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Cambia el buzón destino o la etiqueta visible.' },
+        { name: 'tagSubject / reverseAlias', type: 'boolean', req: 'Opcional', reqKind: 'neutral', desc: 'Activa o desactiva el etiquetado o Reverse-Alias.' },
+      ],
+    },
+    {
+      id: 'delete-alias',
+      group: 'Máscaras',
+      label: 'Eliminar máscara',
+      method: 'DELETE',
+      path: `/api/mailboxes/aliases/mail3@${dom}`,
+      description: 'Elimina la máscara tanto del servidor de correo (Coolify/cPanel) como del panel de Dispatch.',
+      payload: null,
+      response: { ok: true, email: `mail3@${dom}` },
+      fields: [
+        { name: ':email (URL)', type: 'string', req: 'Requerido', reqKind: 'info', desc: 'Dirección completa de la máscara a eliminar.' },
+      ],
+    },
+    {
+      id: 'list-messages',
+      group: 'Bandeja',
+      label: 'Listar mensajes',
+      method: 'GET',
+      path: `/api/mailboxes/messages?alias=mail3@${dom}&limit=50`,
+      description: 'Devuelve los correos recibidos con el remitente original, la máscara que lo recibió, asunto, vista previa y número de respuestas.',
+      payload: null,
+      response: {
+        messages: [
+          {
+            id: 1,
+            alias_email: `mail3@${dom}`,
+            from_email: 'cliente@gmail.com',
+            from_name: 'Cliente VIP',
+            subject: 'Cotización',
+            forwarded_to: `admin@${dom}`,
+            replies_count: 1,
+          },
+        ],
+      },
+      fields: [
+        { name: 'alias (query)', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Filtra solo los correos recibidos por una máscara específica.' },
+        { name: 'limit (query)', type: 'number', req: 'Opcional', reqKind: 'neutral', desc: 'Cantidad máxima de mensajes a devolver (default: 100).' },
+      ],
+    },
+    {
+      id: 'read-message',
+      group: 'Bandeja',
+      label: 'Leer mensaje',
+      method: 'GET',
+      path: '/api/mailboxes/messages/1',
+      description: 'Obtiene el correo completo original (remitente, destinatario/máscara, HTML, texto, adjuntos e historial de respuestas) y lo marca como leído.',
+      payload: null,
+      response: {
+        message: {
+          id: 1,
+          alias_email: `mail3@${dom}`,
+          from_email: 'cliente@gmail.com',
+          subject: 'Cotización',
+          text: 'Hola, necesito información...',
+          html: '<p>Hola, necesito información...</p>',
+          replies: [],
+        },
+      },
+      fields: [
+        { name: ':id (URL)', type: 'number', req: 'Requerido', reqKind: 'info', desc: 'ID del mensaje devuelto por GET /api/mailboxes/messages.' },
+      ],
+    },
+    {
+      id: 'reply-masked',
+      group: 'Bandeja',
+      label: 'Responder como máscara',
+      method: 'POST',
+      path: '/api/mailboxes/messages/1/reply',
+      description: `Responde al remitente original enviando el correo desde la máscara receptora (From: mail3@${dom}) sin exponer nunca tu correo real (admin@${dom}).`,
+      payload: {
+        text: 'Hola! Te respondo directamente desde el correo receptor original.',
+        fromName: 'Soporte Canal 3',
+      },
+      response: {
+        ok: true,
+        from: `mail3@${dom}`,
+        to: 'cliente@gmail.com',
+        subject: 'Re: Cotización',
+        messageId: `<reply123@${dom}>`,
+      },
+      fields: [
+        { name: ':id (URL)', type: 'number', req: 'Requerido', reqKind: 'info', desc: 'ID del mensaje recibido al que vas a responder.' },
+        { name: 'text', type: 'string', req: 'text o html', reqKind: 'neutral', desc: 'Cuerpo en texto plano de la respuesta.' },
+        { name: 'html', type: 'string', req: 'text o html', reqKind: 'neutral', desc: 'Cuerpo en HTML de la respuesta (opcional si envías text).' },
+        { name: 'subject', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Asunto personalizado (por defecto "Re: <asunto original>").' },
+        { name: 'fromName', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Nombre visible del remitente (por defecto la etiqueta de la máscara).' },
+      ],
+    },
+    {
+      id: 'sync-inbox',
+      group: 'Bandeja',
+      label: 'Sincronizar IMAP',
+      method: 'POST',
+      path: '/api/mailboxes/sync',
+      description: 'Fuerza la lectura inmediata del buzón IMAP recolector sin esperar al ciclo automático de 20 segundos.',
+      payload: {},
+      response: { ok: true, processed: 2, imap: { syncing: false, lastUid: 42 } },
+      fields: [
+        { name: '(sin cuerpo)', type: 'object', req: 'Opcional', reqKind: 'neutral', desc: 'No requiere campos en el body.' },
+      ],
+    },
+    {
+      id: 'list-mailboxes',
+      group: 'Buzones y Backup',
+      label: 'Listar buzones',
+      method: 'GET',
+      path: '/api/mailboxes',
+      description: 'Lista todos los buzones reales, máscaras configuradas, dominios disponibles, buzón recolector y estado IMAP.',
+      payload: null,
+      response: {
+        provider: 'coolify',
+        collectorEmail: from,
+        domains: [dom],
+        mailboxes: [{ email: `ventas@${dom}`, quota: 500, hasPassword: true }],
+        aliases: [{ email: `mail1@${dom}`, forward_to: `admin@${dom}`, active: true }],
+      },
+      fields: [
+        { name: '(sin parámetros)', type: '—', req: '—', reqKind: 'neutral', desc: 'Devuelve el inventario completo de buzones y máscaras.' },
+      ],
+    },
+    {
+      id: 'create-mailbox',
+      group: 'Buzones y Backup',
+      label: 'Crear buzón real',
+      method: 'POST',
+      path: '/api/mailboxes',
+      description: 'Crea una cuenta real de correo (con buzón IMAP/SMTP) tanto en Coolify (docker-mailserver) como en cPanel (UAPI).',
+      payload: {
+        email: 'soporte',
+        domain: dom,
+        password: 'ClaveSegura#2026',
+        quota: 500,
+        useAsSmtp: false,
+      },
+      response: { ok: true, email: `soporte@${dom}`, provider: 'coolify' },
+      fields: [
+        { name: 'email', type: 'string', req: 'Requerido', reqKind: 'info', desc: 'Nombre local ("soporte") o correo completo.' },
+        { name: 'domain', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Dominio del buzón (requerido si no lo incluyes en email).' },
+        { name: 'password', type: 'string', req: 'Requerido', reqKind: 'info', desc: 'Contraseña del buzón (mínimo 6 caracteres).' },
+        { name: 'quota', type: 'number', req: 'Opcional', reqKind: 'neutral', desc: 'Cuota en MB (en cPanel; 0 = ilimitada, default: 500).' },
+        { name: 'useAsSmtp', type: 'boolean', req: 'Opcional', reqKind: 'neutral', desc: 'Si es true, configura este buzón como remitente SMTP principal.' },
+      ],
+    },
+    {
+      id: 'backup-export',
+      group: 'Buzones y Backup',
+      label: 'Exportar backup',
+      method: 'GET',
+      path: '/api/mailboxes/backup?includePasswords=true',
+      description: 'Descarga un JSON portable con todos los buzones reales y máscaras para respaldar o migrar de servidor.',
+      payload: null,
+      response: {
+        format: 'dispatch-mail-backup',
+        version: 1,
+        mailboxes: [{ email: `soporte@${dom}`, quota: 500, password: '...' }],
+        aliases: [{ email: `mail1@${dom}`, forwardTo: `admin@${dom}`, active: true }],
+      },
+      fields: [
+        { name: 'includePasswords (query)', type: 'boolean', req: 'Opcional', reqKind: 'neutral', desc: 'true incluye contraseñas/hashes para regeneración automática (default: true).' },
+      ],
+    },
+    {
+      id: 'backup-restore',
+      group: 'Buzones y Backup',
+      label: 'Restaurar / migrar',
+      method: 'POST',
+      path: '/api/mailboxes/restore',
+      description: 'Recibe un JSON de backup y regenera automáticamente todos los buzones y máscaras en el servidor nuevo (idempotente: omite los ya existentes).',
+      payload: {
+        recreateOnServer: true,
+        targetDomain: '',
+        fallbackPassword: 'ClaveTemporal#2026',
+        backup: {
+          format: 'dispatch-mail-backup',
+          version: 1,
+          mailboxes: [{ email: `soporte@${dom}`, quota: 500 }],
+          aliases: [{ email: `mail1@${dom}`, forwardTo: `admin@${dom}`, label: 'Canal 1', active: true }],
+        },
+      },
+      response: {
+        ok: true,
+        report: { mailboxesCreated: 1, mailboxesSkipped: 0, aliasesRestored: 1, errors: [] },
+      },
+      fields: [
+        { name: 'backup', type: 'object', req: 'Requerido', reqKind: 'info', desc: 'Objeto JSON exportado previamente por GET /api/mailboxes/backup.' },
+        { name: 'recreateOnServer', type: 'boolean', req: 'Opcional', reqKind: 'neutral', desc: 'true crea las cuentas y máscaras en Coolify/cPanel automáticamente (default: true).' },
+        { name: 'targetDomain', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Si migras a otro dominio, reemplaza el dominio original de todos los correos.' },
+        { name: 'fallbackPassword', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Contraseña de respaldo si el backup se exportó sin contraseñas.' },
+      ],
+    },
+  ];
+}
+
+function getActiveApiOp() {
+  const ops = getApiOperations();
+  return ops.find((op) => op.id === state.apiOp) || ops[0];
+}
+
+function toPhpArray(val, indent = 0) {
+  const pad = '  '.repeat(indent);
+  const inner = '  '.repeat(indent + 1);
+  if (val === null) return 'null';
+  if (typeof val === 'boolean' || typeof val === 'number') return String(val);
+  if (typeof val === 'string') return JSON.stringify(val);
+  if (Array.isArray(val)) {
+    if (!val.length) return '[]';
+    return `[\n${val.map((item) => `${inner}${toPhpArray(item, indent + 1)}`).join(',\n')}\n${pad}]`;
+  }
+  const entries = Object.entries(val);
+  if (!entries.length) return '[]';
+  return `[\n${entries.map(([k, v]) => `${inner}${JSON.stringify(k)} => ${toPhpArray(v, indent + 1)}`).join(',\n')}\n${pad}]`;
+}
+
+function toPyLiteral(val, indent = 0) {
+  const pad = '    '.repeat(indent);
+  const inner = '    '.repeat(indent + 1);
+  if (val === null) return 'None';
+  if (typeof val === 'boolean') return val ? 'True' : 'False';
+  if (typeof val === 'number') return String(val);
+  if (typeof val === 'string') return JSON.stringify(val);
+  if (Array.isArray(val)) {
+    if (!val.length) return '[]';
+    return `[\n${val.map((item) => `${inner}${toPyLiteral(item, indent + 1)}`).join(',\n')}\n${pad}]`;
+  }
+  const entries = Object.entries(val);
+  if (!entries.length) return '{}';
+  return `{\n${entries.map(([k, v]) => `${inner}${JSON.stringify(k)}: ${toPyLiteral(v, indent + 1)}`).join(',\n')}\n${pad}}`;
+}
+
+function codeExamples(opArg) {
+  const op = opArg || getActiveApiOp();
   const base = publicBase();
+  const url = `${base}${op.path}`;
+  const method = op.method || 'GET';
+  const hasBody = op.payload !== null && op.payload !== undefined;
   const key = state.apiKeyOnce || 'sm_TU_API_KEY';
-  const from = state.overview?.settings?.fromEmail || fromEmailPreview();
   const isBearer = state.authStyle !== 'apikey';
 
   const curlAuth = isBearer ? `Authorization: Bearer ${key}` : `X-API-Key: ${key}`;
@@ -311,131 +659,48 @@ function codeExamples() {
     ? `client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "${key}");`
     : `client.DefaultRequestHeaders.Add("X-API-Key", "${key}");`;
 
-  return {
-    curl: `curl -X POST "${base}/api/mail/send" \\
-  -H "Content-Type: application/json" \\
-  -H "${curlAuth}" \\
-  -d '{
-    "to": "destino@ejemplo.com",
-    "subject": "Hola desde Dispatch",
-    "html": "<h1>Funciona</h1><p>Enviado con SMTP Mail API.</p>",
-    "text": "Funciona. Enviado con SMTP Mail API."
-  }'`,
+  const jsonBody = hasBody ? JSON.stringify(op.payload, null, 2) : '';
+  const indentedJson = (spaces) => jsonBody.split('\n').map((line, i) => (i === 0 ? line : ' '.repeat(spaces) + line)).join('\n');
 
-    javascript: `const response = await fetch("${base}/api/mail/send", {
-  method: "POST",
-  headers: {
-    "Content-Type": "application/json",
-    ${jsAuth}
-  },
-  body: JSON.stringify({
-    to: "destino@ejemplo.com",
-    subject: "Hola desde Dispatch",
-    html: "<h1>Funciona</h1><p>Enviado con SMTP Mail API.</p>",
-    text: "Funciona. Enviado con SMTP Mail API."
-  })
-});
+  const curl = hasBody
+    ? `curl -X ${method} "${url}" \\\n  -H "Content-Type: application/json" \\\n  -H "${curlAuth}" \\\n  -d '${indentedJson(2)}'`
+    : `curl -X ${method} "${url}" \\\n  -H "${curlAuth}"`;
 
-const data = await response.json();
-console.log(data);`,
+  const javascript = hasBody
+    ? `const response = await fetch("${url}", {\n  method: "${method}",\n  headers: {\n    "Content-Type": "application/json",\n    ${jsAuth}\n  },\n  body: JSON.stringify(${indentedJson(2)})\n});\n\nconst data = await response.json();\nconsole.log(data);`
+    : `const response = await fetch("${url}", {\n  method: "${method}",\n  headers: {\n    ${jsAuth}\n  }\n});\n\nconst data = await response.json();\nconsole.log(data);`;
 
-    react: `// Ejemplo en React / Next.js (Route Handler o Server Action)
-export async function sendWelcomeEmail(to) {
-  const res = await fetch("${base}/api/mail/send", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ${envAuth}
-    },
-    body: JSON.stringify({
-      to,
-      subject: "Bienvenido",
-      html: "<p>Hola, te escribe ${from}.</p>",
-      text: "Hola, te escribe ${from}."
-    })
-  });
+  const fnName = op.id.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+  const react = hasBody
+    ? `// Ejemplo en React / Next.js (Route Handler o Server Action)\nexport async function ${fnName}() {\n  const res = await fetch("${url}", {\n    method: "${method}",\n    headers: {\n      "Content-Type": "application/json",\n      ${envAuth}\n    },\n    body: JSON.stringify(${indentedJson(4)})\n  });\n\n  if (!res.ok) {\n    const err = await res.json();\n    throw new Error(err.error || "Error en la solicitud");\n  }\n  return res.json();\n}`
+    : `// Ejemplo en React / Next.js (Route Handler o Server Action)\nexport async function ${fnName}() {\n  const res = await fetch("${url}", {\n    method: "${method}",\n    headers: {\n      ${envAuth}\n    }\n  });\n\n  if (!res.ok) {\n    const err = await res.json();\n    throw new Error(err.error || "Error en la solicitud");\n  }\n  return res.json();\n}`;
 
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || "No se pudo enviar");
-  }
-  return res.json();
-}`,
+  const node = hasBody
+    ? `// Node.js 18+ (fetch nativo)\nconst res = await fetch("${url}", {\n  method: "${method}",\n  headers: {\n    "Content-Type": "application/json",\n    ${envAuth}\n  },\n  body: JSON.stringify(${indentedJson(2)})\n});\n\nconsole.log(await res.json());`
+    : `// Node.js 18+ (fetch nativo)\nconst res = await fetch("${url}", {\n  method: "${method}",\n  headers: {\n    ${envAuth}\n  }\n});\n\nconsole.log(await res.json());`;
 
-    node: `// Node.js 18+ (fetch nativo)
-const res = await fetch("${base}/api/mail/send", {
-  method: "POST",
-  headers: {
-    "Content-Type": "application/json",
-    ${envAuth}
-  },
-  body: JSON.stringify({
-    to: "destino@ejemplo.com",
-    subject: "Hola desde Node",
-    text: "Correo enviado vía Dispatch API",
-    html: "<p>Correo enviado vía <strong>Dispatch API</strong></p>"
-  })
-});
+  const pyMethod = method.toLowerCase();
+  const python = hasBody
+    ? `import requests\n\nurl = "${url}"\nheaders = {\n    "Content-Type": "application/json",\n    ${pyAuth}\n}\npayload = ${toPyLiteral(op.payload, 0)}\n\nr = requests.${pyMethod}(url, json=payload, headers=headers)\nprint(r.status_code, r.json())`
+    : `import requests\n\nurl = "${url}"\nheaders = {\n    ${pyAuth}\n}\n\nr = requests.${pyMethod}(url, headers=headers)\nprint(r.status_code, r.json())`;
 
-console.log(await res.json());`,
+  const php = hasBody
+    ? `<?php\n$payload = json_encode(${toPhpArray(op.payload, 0)});\n\n$ch = curl_init("${url}");\ncurl_setopt_array($ch, [\n  CURLOPT_CUSTOMREQUEST => "${method}",\n  CURLOPT_HTTPHEADER => [\n    "Content-Type: application/json",\n    ${phpAuth}\n  ],\n  CURLOPT_POSTFIELDS => $payload,\n  CURLOPT_RETURNTRANSFER => true\n]);\n$response = curl_exec($ch);\ncurl_close($ch);\necho $response;`
+    : `<?php\n$ch = curl_init("${url}");\ncurl_setopt_array($ch, [\n  CURLOPT_CUSTOMREQUEST => "${method}",\n  CURLOPT_HTTPHEADER => [\n    ${phpAuth}\n  ],\n  CURLOPT_RETURNTRANSFER => true\n]);\n$response = curl_exec($ch);\ncurl_close($ch);\necho $response;`;
 
-    python: `import requests
+  const csCall = method === 'GET'
+    ? `var response = await client.GetAsync("${url}");`
+    : method === 'DELETE'
+      ? `var response = await client.DeleteAsync("${url}");`
+      : method === 'PATCH'
+        ? `var response = await client.PatchAsync("${url}", content);`
+        : `var response = await client.PostAsync("${url}", content);`;
 
-url = "${base}/api/mail/send"
-headers = {
-    "Content-Type": "application/json",
-    ${pyAuth}
-}
-payload = {
-    "to": "destino@ejemplo.com",
-    "subject": "Hola desde Dispatch",
-    "html": "<h1>Funciona</h1><p>Enviado con SMTP Mail API.</p>",
-    "text": "Funciona. Enviado con SMTP Mail API."
-}
+  const csharp = hasBody
+    ? `using System.Text;\n\nvar client = new HttpClient();\n${csAuth}\n\nvar json = ${JSON.stringify(JSON.stringify(op.payload))};\nvar content = new StringContent(json, Encoding.UTF8, "application/json");\n${csCall}\nConsole.WriteLine(await response.Content.ReadAsStringAsync());`
+    : `var client = new HttpClient();\n${csAuth}\n\n${csCall}\nConsole.WriteLine(await response.Content.ReadAsStringAsync());`;
 
-r = requests.post(url, json=payload, headers=headers)
-print(r.status_code, r.json())`,
-
-    php: `<?php
-$payload = json_encode([
-  "to" => "destino@ejemplo.com",
-  "subject" => "Hola desde Dispatch",
-  "html" => "<h1>Funciona</h1><p>Enviado con SMTP Mail API.</p>",
-  "text" => "Funciona. Enviado con SMTP Mail API."
-]);
-
-$ch = curl_init("${base}/api/mail/send");
-curl_setopt_array($ch, [
-  CURLOPT_POST => true,
-  CURLOPT_HTTPHEADER => [
-    "Content-Type: application/json",
-    ${phpAuth}
-  ],
-  CURLOPT_POSTFIELDS => $payload,
-  CURLOPT_RETURNTRANSFER => true
-]);
-$response = curl_exec($ch);
-curl_close($ch);
-echo $response;`,
-
-    csharp: `using System.Text;
-using System.Text.Json;
-
-var client = new HttpClient();
-${csAuth}
-
-var payload = new {
-  to = "destino@ejemplo.com",
-  subject = "Hola desde Dispatch",
-  html = "<h1>Funciona</h1><p>Enviado con SMTP Mail API.</p>",
-  text = "Funciona. Enviado con SMTP Mail API."
-};
-
-var json = JsonSerializer.Serialize(payload);
-var content = new StringContent(json, Encoding.UTF8, "application/json");
-var response = await client.PostAsync("${base}/api/mail/send", content);
-Console.WriteLine(await response.Content.ReadAsStringAsync());`,
-  };
+  return { curl, javascript, react, node, python, php, csharp };
 }
 
 function highlightCode(raw) {
@@ -2094,16 +2359,25 @@ function visiblePortalNav() {
 function renderPortalSection(o, s) {
   /* --- TAB: API --- */
   if (state.dashTab === 'api') {
-    const examples = codeExamples();
+    const ops = getApiOperations();
+    const activeOp = getActiveApiOp();
+    const examples = codeExamples(activeOp);
     const rawCode = examples[state.lang] || examples.curl;
-    const endpoint = `${publicBase()}/api/mail/send`;
+    const endpoint = `${publicBase()}${activeOp.path}`;
+    const groups = [...new Set(ops.map((item) => item.group))];
+    const methodBadgeClass = (m) => {
+      if (m === 'GET') return 'badge-ok';
+      if (m === 'PATCH') return 'badge-warn';
+      if (m === 'DELETE') return 'badge-danger';
+      return 'badge-info';
+    };
 
     return `
-      <div class="card">
+      <div class="card" id="api-playground-card">
         <div class="card-header">
           <div>
-            <h2>Endpoint de envío</h2>
-            <p>Acepta autenticación con <code>Authorization: Bearer &lt;key&gt;</code> o <code>X-API-Key: &lt;key&gt;</code>.</p>
+            <h2>Explorador y Ejemplos de API</h2>
+            <p>Elige cualquier operación para ver la URL, el código listo para copiar y la respuesta. Autenticación con <code>Authorization: Bearer &lt;key&gt;</code> o <code>X-API-Key: &lt;key&gt;</code>.</p>
           </div>
           <div class="filter-pills" role="group" aria-label="Formato de autenticación">
             <button type="button" class="filter-pill ${state.authStyle !== 'apikey' ? 'active' : ''}" data-auth-style="bearer">Bearer Token</button>
@@ -2111,8 +2385,23 @@ function renderPortalSection(o, s) {
           </div>
         </div>
         <div class="card-body">
+          <div class="api-op-groups">
+            ${groups.map((grp) => `
+              <div class="api-op-group">
+                <span class="api-op-group-label">${esc(grp)}</span>
+                ${ops.filter((item) => item.group === grp).map((item) => `
+                  <button type="button" class="api-op-btn ${item.id === activeOp.id ? 'active' : ''}" data-api-op="${esc(item.id)}">
+                    <span>${esc(item.label)}</span>
+                  </button>
+                `).join('')}
+              </div>
+            `).join('')}
+          </div>
+
+          <p class="api-op-desc">${esc(activeOp.description)}</p>
+
           <div class="endpoint-bar">
-            <span class="method-pill">POST</span>
+            <span class="method-pill method-${esc(activeOp.method.toLowerCase())}">${esc(activeOp.method)}</span>
             <span class="endpoint-url">${esc(endpoint)}</span>
             <button type="button" class="btn btn-secondary btn-sm" data-copy-endpoint="${esc(endpoint)}">${ICONS.copy} Copiar URL</button>
           </div>
@@ -2128,14 +2417,21 @@ function renderPortalSection(o, s) {
             </div>
             <pre><code id="code-sample-visual">${highlightCode(rawCode)}</code></pre>
           </div>
+
+          <div class="api-response-box">
+            <div class="api-response-bar">
+              <span>Respuesta JSON esperada (200 OK)</span>
+            </div>
+            <pre><code>${highlightCode(JSON.stringify(activeOp.response, null, 2))}</code></pre>
+          </div>
         </div>
       </div>
 
       <div class="card">
         <div class="card-header">
           <div>
-            <h2>Referencia del Payload JSON</h2>
-            <p>Campos aceptados en el cuerpo de la petición <code>POST /api/mail/send</code>.</p>
+            <h2>Parámetros de <code>${esc(activeOp.method)} ${esc(activeOp.path.split('?')[0])}</code></h2>
+            <p>Campos aceptados para <strong>${esc(activeOp.label)}</strong>.</p>
           </div>
         </div>
         <div class="table-wrap">
@@ -2149,36 +2445,14 @@ function renderPortalSection(o, s) {
               </tr>
             </thead>
             <tbody>
-              <tr>
-                <td><code>to</code></td>
-                <td><span class="type-pill">string | string[]</span></td>
-                <td><span class="badge badge-info">Requerido</span></td>
-                <td>Dirección de destino o lista de destinatarios válidos.</td>
-              </tr>
-              <tr>
-                <td><code>subject</code></td>
-                <td><span class="type-pill">string</span></td>
-                <td><span class="badge badge-info">Requerido</span></td>
-                <td>Asunto del correo (máximo 200 caracteres).</td>
-              </tr>
-              <tr>
-                <td><code>html</code></td>
-                <td><span class="type-pill">string</span></td>
-                <td><span class="badge badge-neutral">html o text</span></td>
-                <td>Contenido en formato HTML del mensaje.</td>
-              </tr>
-              <tr>
-                <td><code>text</code></td>
-                <td><span class="type-pill">string</span></td>
-                <td><span class="badge badge-neutral">html o text</span></td>
-                <td>Versión en texto plano (recomendada junto con HTML).</td>
-              </tr>
-              <tr>
-                <td><code>replyTo</code></td>
-                <td><span class="type-pill">string</span></td>
-                <td><span class="badge badge-neutral">Opcional</span></td>
-                <td>Correo alternativo al que llegarán las respuestas.</td>
-              </tr>
+              ${activeOp.fields.map((f) => `
+                <tr>
+                  <td><code>${esc(f.name)}</code></td>
+                  <td><span class="type-pill">${esc(f.type)}</span></td>
+                  <td><span class="badge badge-${esc(f.reqKind || 'neutral')}">${esc(f.req)}</span></td>
+                  <td>${esc(f.desc)}</td>
+                </tr>
+              `).join('')}
             </tbody>
           </table>
         </div>
@@ -2187,8 +2461,8 @@ function renderPortalSection(o, s) {
       <div class="card">
         <div class="card-header">
           <div>
-            <h2>API de Buzones, Máscaras y Backup</h2>
-            <p>Usa la misma autenticación (<code>Authorization: Bearer &lt;key&gt;</code> o <code>X-API-Key</code>) para crear correos, leer mensajes y migrar.</p>
+            <h2>Todos los Endpoints disponibles</h2>
+            <p>Haz clic en cualquier fila para cargar su ejemplo en <code>cURL</code>, <code>JavaScript</code>, <code>Node.js</code>, <code>Python</code>, <code>PHP</code> o <code>C#</code>.</p>
           </div>
         </div>
         <div class="table-wrap">
@@ -2197,45 +2471,19 @@ function renderPortalSection(o, s) {
               <tr>
                 <th>Método</th>
                 <th>Endpoint</th>
+                <th>Operación</th>
                 <th>Descripción</th>
               </tr>
             </thead>
             <tbody>
-              <tr>
-                <td><span class="badge badge-ok">GET</span></td>
-                <td><code>/api/mailboxes</code></td>
-                <td>Lista buzones reales, máscaras activas, dominios y estado IMAP.</td>
-              </tr>
-              <tr>
-                <td><span class="badge badge-info">POST</span></td>
-                <td><code>/api/mailboxes</code></td>
-                <td>Crea un buzón real (<code>email</code>, <code>domain</code>, <code>password</code>, <code>quota</code>).</td>
-              </tr>
-              <tr>
-                <td><span class="badge badge-info">POST</span></td>
-                <td><code>/api/mailboxes/aliases</code></td>
-                <td>Crea 1 máscara o un lote (<code>batch: true, prefix: "mail", from: 1, to: 10, forwardTo</code>).</td>
-              </tr>
-              <tr>
-                <td><span class="badge badge-ok">GET</span></td>
-                <td><code>/api/mailboxes/messages</code></td>
-                <td>Lista correos recibidos (opcional <code>?alias=mail1@dominio.com</code>).</td>
-              </tr>
-              <tr>
-                <td><span class="badge badge-info">POST</span></td>
-                <td><code>/api/mailboxes/messages/:id/reply</code></td>
-                <td>Responde saliendo desde la máscara/buzón original (<code>From: mail3@dominio.com</code>).</td>
-              </tr>
-              <tr>
-                <td><span class="badge badge-ok">GET</span></td>
-                <td><code>/api/mailboxes/backup</code></td>
-                <td>Exporta backup JSON portable de todos los buzones y máscaras.</td>
-              </tr>
-              <tr>
-                <td><span class="badge badge-info">POST</span></td>
-                <td><code>/api/mailboxes/restore</code></td>
-                <td>Importa un backup JSON y recrea automáticamente buzones y máscaras en este servidor.</td>
-              </tr>
+              ${ops.map((item) => `
+                <tr class="api-ref-row ${item.id === activeOp.id ? 'active' : ''}" data-api-op="${esc(item.id)}" data-scroll-top="1">
+                  <td><span class="badge ${methodBadgeClass(item.method)}">${esc(item.method)}</span></td>
+                  <td><code>${esc(item.path.split('?')[0])}</code></td>
+                  <td><strong>${esc(item.label)}</strong></td>
+                  <td>${esc(item.description)}</td>
+                </tr>
+              `).join('')}
             </tbody>
           </table>
         </div>
@@ -3838,6 +4086,17 @@ function bindDashboard() {
         return;
       }
       renderDashboard();
+    });
+  });
+
+  app.querySelectorAll('[data-api-op]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.apiOp = el.dataset.apiOp;
+      const shouldScroll = el.dataset.scrollTop === '1';
+      renderDashboard();
+      if (shouldScroll) {
+        document.getElementById('api-playground-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
     });
   });
 

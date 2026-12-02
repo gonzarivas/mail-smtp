@@ -3185,6 +3185,100 @@ table.data-table tbody tr:last-child td {
   line-height: 1.35;
 }
 
+/* Interactive API Operation Selector */
+.api-op-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-bottom: 1.1rem;
+}
+.api-op-group {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.api-op-group-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  min-width: 92px;
+}
+.api-op-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.36rem 0.68rem;
+  font-family: var(--font);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  background: var(--bg-subtle);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.api-op-btn:hover {
+  border-color: var(--accent-border);
+  color: var(--ink);
+}
+.api-op-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.api-op-desc {
+  margin: 0 0 0.85rem;
+  font-size: 0.83rem;
+  color: var(--ink-secondary);
+  line-height: 1.5;
+}
+.method-pill.method-get { background: var(--ok); }
+.method-pill.method-post { background: var(--accent); }
+.method-pill.method-patch { background: var(--warn); }
+.method-pill.method-delete { background: var(--danger); }
+
+.api-ref-row {
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+.api-ref-row:hover {
+  background: var(--bg-subtle);
+}
+.api-ref-row.active {
+  background: var(--accent-soft);
+}
+.api-response-box {
+  margin-top: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--code-bg, #0f172a);
+}
+.api-response-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.45rem 0.85rem;
+  background: rgba(255, 255, 255, 0.04);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+.api-response-box pre {
+  margin: 0;
+  padding: 0.85rem 1rem;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  line-height: 1.55;
+  color: #e2e8f0;
+}
+
 /* Spacing utilities */
 .mt-1 { margin-top: 0.5rem; }
 .mt-2 { margin-top: 1rem; }
