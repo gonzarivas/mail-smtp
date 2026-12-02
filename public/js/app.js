@@ -35,6 +35,11 @@ const state = {
     cpanelUser: '',
     cpanelToken: '',
     cpanelSelfSigned: false,
+    cpanelDiscoveredDomains: [],
+    cpanelDiscoveredEmails: [],
+    cpanelSenderMode: 'auto', // auto | existing
+    cpanelExistingEmail: '',
+    cpanelExistingPass: '',
   },
   dashTab: 'api',
   addingProvider: false,
@@ -1827,50 +1832,116 @@ function renderWizard() {
 
   /* --- STEP 4: Remitente --- */
   if (w.step === 4) {
-    const initial = (w.fromName || w.fromLocalPart || 'D').trim().charAt(0).toUpperCase();
-    const domain = cleanDomain(w.domain) || 'tudominio.com';
-    body = `
-      <div class="wizard-body">
-        <div class="step-header">
-          <div class="step-kicker">Paso 4 · Identidad del remitente</div>
-          <h2>Define cómo verán tus correos</h2>
-          <p>Esta dirección aparecerá en la bandeja de entrada de tus destinatarios. Debe coincidir con tu buzón SMTP o un alias permitido.</p>
-        </div>
+    const isCpanelToken = w.path === 'cpanel' && w.cpanelMode !== 'manual';
+    const initial = (w.fromName || w.fromLocalPart || 'C').trim().charAt(0).toUpperCase();
+    const domain = cleanDomain(w.domain) || w.cpanelDiscoveredDomains[0] || 'tudominio.com';
 
-        <div class="form-grid-2">
-          <div class="field">
-            <label for="fromLocalPart">Dirección remitente</label>
-            <div class="input-addon-group">
-              <input id="fromLocalPart" type="text" value="${esc(w.fromLocalPart)}" placeholder="noreply" />
-              <span class="input-addon">@${esc(domain)}</span>
+    if (isCpanelToken) {
+      const cpDoms = w.cpanelDiscoveredDomains.length ? w.cpanelDiscoveredDomains : [domain];
+      const cpEmails = (w.cpanelDiscoveredEmails || []).filter((e) => !domain || e.domain === domain || String(e.email || '').endsWith(`@${domain}`));
+      const effectiveSender = w.cpanelSenderMode === 'existing'
+        ? (w.cpanelExistingEmail || cpEmails[0]?.email || `sistema@${domain}`)
+        : `sistema@${domain}`;
+
+      body = `
+        <div class="wizard-body">
+          <div class="step-header">
+            <div class="step-kicker">Paso 3 · Remitente en cPanel</div>
+            <h2>Elige cómo enviará los correos tu cPanel</h2>
+            <p>Detectamos tu dominio <code>${esc(domain)}</code> y <strong>${cpEmails.length}</strong> correo${cpEmails.length === 1 ? '' : 's'} en cPanel. Elige entre crear el buzón técnico automático o seleccionar uno existente de tu lista.</p>
+          </div>
+
+          ${cpDoms.length > 1 ? `
+            <div class="field">
+              <label for="wizCpDomain">Dominio principal de cPanel</label>
+              <select id="wizCpDomain">
+                ${cpDoms.map((d) => `<option value="${esc(d)}" ${d === domain ? 'selected' : ''}>${esc(d)}</option>`).join('')}
+              </select>
             </div>
-          </div>
-          <div class="field">
-            <label for="fromName">Nombre visible</label>
-            <input id="fromName" type="text" value="${esc(w.fromName)}" placeholder="Mi Aplicación" />
-          </div>
-        </div>
+          ` : ''}
 
-        <div class="mail-preview-card">
-          <div class="mail-preview-bar">
-            <span>Vista previa en bandeja de entrada</span>
-            <div class="mail-preview-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+          <div class="filter-pills mb-2" role="group" aria-label="Tipo de remitente en cPanel">
+            <button type="button" class="filter-pill ${w.cpanelSenderMode !== 'existing' ? 'active' : ''}" data-wiz-cp-sender="auto">Automático (sistema@${esc(domain)})</button>
+            <button type="button" class="filter-pill ${w.cpanelSenderMode === 'existing' ? 'active' : ''}" data-wiz-cp-sender="existing" ${cpEmails.length ? '' : 'disabled'}>Elegir correo existente (${cpEmails.length})</button>
           </div>
-          <div class="mail-preview-content">
-            <div class="mail-avatar" id="preview-avatar">${esc(initial)}</div>
-            <div class="mail-meta">
-              <div class="mail-meta-top">
-                <span class="mail-from-name" id="preview-name">${esc(w.fromName || w.fromLocalPart || 'Dispatch')}</span>
-                <span class="mail-time">Ahora</span>
+
+          ${w.cpanelSenderMode === 'existing' && cpEmails.length ? `
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="wizCpExistingEmail">Correo existente en cPanel</label>
+                <select id="wizCpExistingEmail">
+                  ${cpEmails.map((m) => `<option value="${esc(m.email)}" ${(w.cpanelExistingEmail || cpEmails[0].email) === m.email ? 'selected' : ''}>${esc(m.email)}</option>`).join('')}
+                </select>
               </div>
-              <div class="mail-from-addr" id="preview-email">&lt;${esc(fromEmailPreview())}&gt;</div>
-              <div class="mail-subject">Bienvenido a nuestra plataforma</div>
-              <div class="mail-snippet">Tu cuenta ha sido verificada y ya puedes comenzar a usar el servicio…</div>
+              <div class="field">
+                <label for="wizCpExistingPass">Contraseña de ese buzón</label>
+                <div class="input-wrap">
+                  <input id="wizCpExistingPass" type="password" value="${esc(w.cpanelExistingPass)}" autocomplete="new-password" placeholder="Contraseña del buzón en cPanel" />
+                  <button type="button" class="input-eye" data-toggle-pw="wizCpExistingPass" aria-label="Mostrar contraseña">${ICONS.eye}</button>
+                </div>
+              </div>
+            </div>
+          ` : `
+            <div class="callout ok mb-2">
+              <div class="callout-ico">${ICONS.checkCircle}</div>
+              <div class="callout-body">
+                <h3>Motor automático <code>sistema@${esc(domain)}</code></h3>
+                <p>Se creará este buzón técnico con contraseña aleatoria encriptada sin tocar tus cuentas reales. Luego podrás enviar desde cualquier correo válido de <code>${esc(domain)}</code> usando el campo <code>from</code> en la API.</p>
+              </div>
+            </div>
+          `}
+
+          <div class="field">
+            <label for="fromName">Nombre visible por defecto</label>
+            <input id="fromName" type="text" value="${esc(w.fromName || domain)}" placeholder="Mi Empresa" />
+            <span class="field-hint">Remitente configurado: <code>${esc(effectiveSender)}</code></span>
+          </div>
+        </div>
+      `;
+    } else {
+      body = `
+        <div class="wizard-body">
+          <div class="step-header">
+            <div class="step-kicker">Paso 4 · Identidad del remitente</div>
+            <h2>Define cómo verán tus correos</h2>
+            <p>Esta dirección aparecerá en la bandeja de entrada de tus destinatarios. Debe coincidir con tu buzón SMTP o un alias permitido.</p>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="field">
+              <label for="fromLocalPart">Dirección remitente</label>
+              <div class="input-addon-group">
+                <input id="fromLocalPart" type="text" value="${esc(w.fromLocalPart)}" placeholder="noreply" />
+                <span class="input-addon">@${esc(domain)}</span>
+              </div>
+            </div>
+            <div class="field">
+              <label for="fromName">Nombre visible</label>
+              <input id="fromName" type="text" value="${esc(w.fromName)}" placeholder="Mi Aplicación" />
+            </div>
+          </div>
+
+          <div class="mail-preview-card">
+            <div class="mail-preview-bar">
+              <span>Vista previa en bandeja de entrada</span>
+              <div class="mail-preview-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            </div>
+            <div class="mail-preview-content">
+              <div class="mail-avatar" id="preview-avatar">${esc(initial)}</div>
+              <div class="mail-meta">
+                <div class="mail-meta-top">
+                  <span class="mail-from-name" id="preview-name">${esc(w.fromName || w.fromLocalPart || 'Correo API')}</span>
+                  <span class="mail-time">Ahora</span>
+                </div>
+                <div class="mail-from-addr" id="preview-email">&lt;${esc(fromEmailPreview())}&gt;</div>
+                <div class="mail-subject">Bienvenido a nuestra plataforma</div>
+                <div class="mail-snippet">Tu cuenta ha sido verificada y ya puedes comenzar a usar el servicio…</div>
+              </div>
             </div>
           </div>
         </div>
-      </div>
-    `;
+      `;
+    }
     footer = wizardFooter(
       `<button class="btn btn-secondary" data-action="prev">${ICONS.arrowLeft} Atrás</button>`,
       `<button class="btn btn-primary" data-action="next">Continuar ${ICONS.arrowRight}</button>`
@@ -1881,12 +1952,16 @@ function renderWizard() {
   if (w.step === 5) {
     const pwInfo = passwordScore(w.adminPassword);
     const isCpanelToken = w.path === 'cpanel' && w.cpanelMode !== 'manual';
+    const cpDom = cleanDomain(w.domain) || w.cpanelDiscoveredDomains[0] || '';
+    const cpSenderSummary = w.cpanelSenderMode === 'existing' && w.cpanelExistingEmail
+      ? w.cpanelExistingEmail
+      : (cpDom ? `sistema@${cpDom}` : 'Automático (sistema@)');
     body = `
       <div class="wizard-body">
         <div class="step-header">
-          <div class="step-kicker">${isCpanelToken ? 'Paso 3' : 'Paso 5'} · Acceso administrador</div>
-          <h2>Crea tu cuenta del panel</h2>
-          <p>Usarás estas credenciales para iniciar sesión, administrar claves API, buzones, máscaras y logs.</p>
+          <div class="step-kicker">${isCpanelToken ? 'Paso 4' : 'Paso 5'} · Acceso al Dashboard</div>
+          <h2>Crea tu cuenta para entrar al panel</h2>
+          <p>Estas credenciales son <strong>solo para iniciar sesión en este Dashboard</strong> (administrar API keys, buzones, máscaras y logs). Puedes usar tu correo personal.</p>
         </div>
 
         <div class="review-summary">
@@ -1895,22 +1970,23 @@ function renderWizard() {
             <strong title="${esc(isCpanelToken ? w.cpanelUrl : `${w.smtpHost}:${w.smtpPort}`)}">${esc(isCpanelToken ? (w.cpanelUrl || 'cPanel API') : `${w.smtpHost || 'mail'}:${w.smtpPort || 587}`)}</strong>
           </div>
           <div class="review-item">
-            <span>Remitente</span>
-            <strong title="${esc(isCpanelToken ? 'sistema@<dominio-cpanel>' : fromEmailPreview())}">${esc(isCpanelToken ? 'Automático (sistema@)' : fromEmailPreview())}</strong>
+            <span>Motor / Remitente</span>
+            <strong title="${esc(isCpanelToken ? cpSenderSummary : fromEmailPreview())}">${esc(isCpanelToken ? cpSenderSummary : fromEmailPreview())}</strong>
           </div>
           <div class="review-item">
             <span>Dominio</span>
-            <strong title="${esc(isCpanelToken ? 'Detectado de cPanel' : cleanDomain(w.domain))}">${esc(isCpanelToken ? 'Auto-detectado de cPanel' : (cleanDomain(w.domain) || '—'))}</strong>
+            <strong title="${esc(cpDom || '—')}">${esc(cpDom || '—')}</strong>
           </div>
         </div>
 
         <div class="form-grid-2">
           <div class="field">
-            <label for="adminEmail">Correo administrador</label>
-            <input id="adminEmail" type="email" value="${esc(w.adminEmail)}" autocomplete="username" placeholder="admin@tudominio.com" />
+            <label for="adminEmail">Correo para iniciar sesión en el Dashboard</label>
+            <input id="adminEmail" type="email" value="${esc(w.adminEmail)}" autocomplete="username" placeholder="tu@correo.com" />
+            <span class="field-hint">Solo sirve para entrar a este panel web (no tiene que existir en cPanel).</span>
           </div>
           <div class="field">
-            <label for="adminPassword">Contraseña</label>
+            <label for="adminPassword">Contraseña del Dashboard</label>
             <div class="input-wrap">
               <input id="adminPassword" type="password" value="${esc(w.adminPassword)}" autocomplete="new-password" placeholder="Mínimo 8 caracteres" />
               <button type="button" class="input-eye" data-toggle-pw="adminPassword" aria-label="Mostrar contraseña">${ICONS.eye}</button>
@@ -1935,18 +2011,20 @@ function renderWizard() {
           </div>
         </div>
 
-        <div class="toggle-list mt-2">
-          <label class="toggle-row" for="skipVerify">
-            <span class="toggle-info">
-              <strong>Guardar sin validar conexión SMTP</strong>
-              <span>Útil si el servidor de correo aún se está inicializando o activarás las credenciales después.</span>
-            </span>
-            <span class="switch">
-              <input type="checkbox" id="skipVerify" ${w.skipVerify ? 'checked' : ''} />
-              <span class="switch-track"></span>
-            </span>
-          </label>
-        </div>
+        ${!isCpanelToken ? `
+          <div class="toggle-list mt-2">
+            <label class="toggle-row" for="skipVerify">
+              <span class="toggle-info">
+                <strong>Guardar sin validar conexión SMTP</strong>
+                <span>Útil si el servidor de correo aún se está inicializando o activarás las credenciales después.</span>
+              </span>
+              <span class="switch">
+                <input type="checkbox" id="skipVerify" ${w.skipVerify ? 'checked' : ''} />
+                <span class="switch-track"></span>
+              </span>
+            </label>
+          </div>
+        ` : ''}
       </div>
     `;
     footer = wizardFooter(
@@ -2031,6 +2109,16 @@ function readWizardFields() {
     w.cpanelUser = val('wizCpanelUser') || '';
     w.cpanelToken = val('wizCpanelToken') || '';
     w.cpanelSelfSigned = checked('wizCpanelSelfSigned');
+  }
+  if (document.getElementById('wizCpDomain')) {
+    w.domain = val('wizCpDomain') || w.domain;
+  }
+  if (document.getElementById('wizCpExistingEmail')) {
+    w.cpanelExistingEmail = val('wizCpExistingEmail') || '';
+    w.cpanelExistingPass = val('wizCpExistingPass') || '';
+  }
+  if (document.getElementById('fromName') && !document.getElementById('fromLocalPart')) {
+    w.fromName = val('fromName') || '';
   }
   if (document.getElementById('wizDashboardUrl')) {
     w.dashboardUrl = val('wizDashboardUrl') || '';
@@ -2180,6 +2268,21 @@ function bindWizard() {
     });
   });
 
+  app.querySelectorAll('[data-wiz-cp-sender]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      readWizardFields();
+      state.wizard.cpanelSenderMode = btn.dataset.wizCpSender;
+      renderWizard();
+    });
+  });
+
+  document.getElementById('wizCpDomain')?.addEventListener('change', (e) => {
+    readWizardFields();
+    state.wizard.domain = e.target.value;
+    state.wizard.cpanelExistingEmail = '';
+    renderWizard();
+  });
+
   app.querySelectorAll('[data-cpanel-port]').forEach((btn) => {
     btn.addEventListener('click', () => {
       readWizardFields();
@@ -2280,9 +2383,29 @@ function bindWizard() {
             if (!state.wizard.cpanelUrl || !state.wizard.cpanelUser || !state.wizard.cpanelToken) {
               return toast('Completa URL de cPanel, usuario y API Token', 'error');
             }
-            state.wizard.provider = 'cpanel';
-            state.wizard.step = 5;
-            renderWizard();
+            setBtnLoading(btn, true, 'Consultando cPanel…');
+            try {
+              const disc = await api('/api/setup/cpanel/discover', {
+                method: 'POST',
+                body: JSON.stringify({
+                  cpanelUrl: state.wizard.cpanelUrl,
+                  cpanelUser: state.wizard.cpanelUser,
+                  cpanelToken: state.wizard.cpanelToken,
+                  allowSelfSigned: state.wizard.cpanelSelfSigned,
+                }),
+              });
+              state.wizard.provider = 'cpanel';
+              state.wizard.cpanelDiscoveredDomains = disc.domains || [];
+              state.wizard.cpanelDiscoveredEmails = disc.emails || [];
+              if (disc.domains?.length) {
+                state.wizard.domain = disc.domains[0];
+              }
+              state.wizard.step = 4;
+              renderWizard();
+            } catch (err) {
+              setBtnLoading(btn, false);
+              toast(err.message, 'error');
+            }
             return;
           }
           if (!state.wizard.smtpHost || !state.wizard.smtpUser) {
@@ -2298,6 +2421,16 @@ function bindWizard() {
               state.wizard.fromLocalPart = info.local;
             }
           }
+        }
+        if (state.wizard.step === 4 && state.wizard.path === 'cpanel' && state.wizard.cpanelMode !== 'manual') {
+          if (state.wizard.cpanelSenderMode === 'existing') {
+            if (!state.wizard.cpanelExistingEmail || !state.wizard.cpanelExistingPass) {
+              return toast('Selecciona el correo existente y escribe su contraseña en cPanel', 'error');
+            }
+          }
+          state.wizard.step = 5;
+          renderWizard();
+          return;
         }
         if (state.wizard.step === 3) {
           if (!state.wizard.domain) return toast('Indica el dominio emisor', 'error');
@@ -2318,13 +2451,9 @@ function bindWizard() {
       }
 
       if (action === 'prev') {
-        if (state.wizard.step === 5 && state.wizard.path === 'cpanel' && state.wizard.cpanelMode !== 'manual') {
+        state.wizard.step = Math.max(1, state.wizard.step - 1);
+        if (state.wizard.step === 3 && state.wizard.path === 'cpanel') {
           state.wizard.step = 2;
-        } else {
-          state.wizard.step = Math.max(1, state.wizard.step - 1);
-          if (state.wizard.step === 3 && state.wizard.path === 'cpanel') {
-            state.wizard.step = 2;
-          }
         }
         renderWizard();
         return;
@@ -2494,6 +2623,9 @@ async function finishSetup(btn) {
           cpanelUser: w.cpanelUser,
           cpanelToken: w.cpanelToken,
           allowSelfSigned: w.cpanelSelfSigned,
+          cpanelSenderMode: w.cpanelSenderMode || 'auto',
+          cpanelExistingEmail: w.cpanelExistingEmail || '',
+          cpanelExistingPass: w.cpanelExistingPass || '',
         } : {}),
       }),
     });

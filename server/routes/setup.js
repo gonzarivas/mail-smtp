@@ -6,6 +6,7 @@ const {
   markSetupComplete,
   saveSettings,
   saveCpanelConfig,
+  upsertStoredMailbox,
   createUser,
   findUserByEmail,
   createApiKey,
@@ -27,6 +28,7 @@ const {
   syncDnsToCpanel,
   listCpanelDomains,
   listCpanelEmails,
+  getCpanelClientSettings,
 } = require('../services/cpanel');
 const { syncCpanelDomainsIntoEnvironments } = require('../services/domains');
 const {
@@ -65,6 +67,9 @@ const setupSchema = z.object({
   cpanelUser: z.string().optional().default(''),
   cpanelToken: z.string().optional().default(''),
   allowSelfSigned: z.boolean().optional().default(false),
+  cpanelSenderMode: z.enum(['auto', 'existing']).optional().default('auto'),
+  cpanelExistingEmail: z.string().optional().default(''),
+  cpanelExistingPass: z.string().optional().default(''),
 });
 
 router.get('/status', (req, res) => {
@@ -125,6 +130,34 @@ router.get('/smtp-presets', (_req, res) => {
       { id: 'ses', label: 'Amazon SES', ...guessSmtpDefaults('ses') },
     ],
   });
+});
+
+router.post('/cpanel/discover', async (req, res) => {
+  if (isSetupComplete()) return res.status(409).json({ error: 'Usa el panel para gestionar cPanel' });
+  const schema = z.object({
+    cpanelUrl: z.string().min(1),
+    cpanelUser: z.string().min(1),
+    cpanelToken: z.string().min(1),
+    allowSelfSigned: z.boolean().optional().default(false),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: 'Completa URL de cPanel, usuario y API Token' });
+  try {
+    const url = normalizeCpanelUrl(parsed.data.cpanelUrl);
+    const creds = {
+      cpanelUrl: url,
+      cpanelUser: parsed.data.cpanelUser.trim(),
+      cpanelToken: parsed.data.cpanelToken.trim(),
+      allowSelfSigned: Boolean(parsed.data.allowSelfSigned),
+    };
+    const [domains, emails] = await Promise.all([
+      listCpanelDomains(creds),
+      listCpanelEmails(creds),
+    ]);
+    res.json({ ok: true, domains, emails });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
 });
 
 router.post('/cpanel/test', async (req, res) => {
@@ -300,29 +333,74 @@ router.post('/complete', async (req, res) => {
       allowSelfSigned: creds.allowSelfSigned,
     });
 
-    const requestedDom = extractDomain(data.domain);
+    const useExisting = data.cpanelSenderMode === 'existing' && data.cpanelExistingEmail && data.cpanelExistingPass;
+    const requestedDom = extractDomain(useExisting ? data.cpanelExistingEmail : data.domain);
     const primaryDomain = (requestedDom && cpDomains.includes(requestedDom)) ? requestedDom : cpDomains[0];
-    saveSettings({
-      provider: 'cpanel',
-      configured_providers: ['cpanel'],
-      smtp_host: `mail.${primaryDomain}`,
-      smtp_port: 465,
-      smtp_secure: 1,
-      smtp_user: `sistema@${primaryDomain}`,
-      smtp_pass: '',
-      from_email: `sistema@${primaryDomain}`,
-      from_name: data.fromName?.trim() || primaryDomain,
-      domain: primaryDomain,
-      dashboard_url: dashboardUrl,
-      api_url: apiUrl,
-    });
 
-    await syncCpanelDomainsIntoEnvironments({
-      domains: cpDomains,
-      emails: cpEmails,
-      creds,
-      activateFirstIfCpanel: true,
-    });
+    if (useExisting) {
+      const chosenEmail = data.cpanelExistingEmail.trim().toLowerCase();
+      let smtpHost = `mail.${primaryDomain}`;
+      let smtpPort = 465;
+      let smtpSecure = true;
+      try {
+        const cfg = await getCpanelClientSettings({ ...creds, email: chosenEmail });
+        smtpHost = cfg.smtpHost || smtpHost;
+        smtpPort = cfg.smtpPort || smtpPort;
+        smtpSecure = cfg.smtpSecure;
+      } catch {}
+
+      saveSettings({
+        provider: 'cpanel',
+        configured_providers: ['cpanel'],
+        smtp_host: smtpHost,
+        smtp_port: smtpPort,
+        smtp_secure: smtpSecure ? 1 : 0,
+        smtp_user: chosenEmail,
+        smtp_pass: data.cpanelExistingPass,
+        from_email: chosenEmail,
+        from_name: data.fromName?.trim() || primaryDomain,
+        domain: primaryDomain,
+        dashboard_url: dashboardUrl,
+        api_url: apiUrl,
+      });
+
+      upsertStoredMailbox({
+        email: chosenEmail,
+        domain: primaryDomain,
+        user: chosenEmail.split('@')[0],
+        provider: 'cpanel',
+        password: data.cpanelExistingPass,
+      });
+
+      await syncCpanelDomainsIntoEnvironments({
+        domains: cpDomains,
+        emails: cpEmails,
+        creds,
+        activateFirstIfCpanel: false,
+      });
+    } else {
+      saveSettings({
+        provider: 'cpanel',
+        configured_providers: ['cpanel'],
+        smtp_host: `mail.${primaryDomain}`,
+        smtp_port: 465,
+        smtp_secure: 1,
+        smtp_user: `sistema@${primaryDomain}`,
+        smtp_pass: '',
+        from_email: `sistema@${primaryDomain}`,
+        from_name: data.fromName?.trim() || primaryDomain,
+        domain: primaryDomain,
+        dashboard_url: dashboardUrl,
+        api_url: apiUrl,
+      });
+
+      await syncCpanelDomainsIntoEnvironments({
+        domains: cpDomains,
+        emails: cpEmails,
+        creds,
+        activateFirstIfCpanel: true,
+      });
+    }
 
     const finalSettings = getSettings();
     const apiKey = generateApiKey();
