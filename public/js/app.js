@@ -2427,10 +2427,10 @@ const PORTAL_NAV = [
   { id: 'mailboxes', label: 'Buzones y Máscaras', icon: 'inbox', title: 'Buzones y Máscaras', subtitle: 'Crea correos reales o enmascarados, lee mensajes recibidos, responde desde la máscara y haz backup.' },
   { id: 'test', label: 'Correo de prueba', icon: 'send', title: 'Correo de prueba', subtitle: 'Valida que tu servidor SMTP entrega mensajes correctamente.' },
   { id: 'cpanel', label: 'cPanel Mail', icon: 'mail', title: 'cPanel Mail', subtitle: 'Conecta tu token de cPanel para gestionar buzones y DKIM directamente.', modes: ['cpanel'] },
-  { id: 'dns', label: 'Dominios y DNS', icon: 'globe', title: 'Dominios y DNS', subtitle: 'Agrega o elimina dominios, selecciona con cuál trabajar y verifica sus registros DNS.' },
+  { id: 'dns', label: 'Dominio y DNS', icon: 'globe', title: 'Dominio y DNS', subtitle: 'Diagnóstico anti-spam en vivo y registros DNS listos para copiar del ambiente activo.', modes: ['coolify', 'custom'] },
   { id: 'keys', label: 'API Keys', icon: 'key', title: 'Claves de API', subtitle: 'Administra credenciales de acceso para tus aplicaciones.' },
   { id: 'logs', label: 'Historial', icon: 'list', title: 'Historial de envíos', subtitle: 'Registro de correos procesados recientemente por la API.' },
-  { id: 'settings', label: 'Configuración', icon: 'sliders', title: 'Configuración', subtitle: 'Elige tu proveedor de envío activo y ajusta sus credenciales.' },
+  { id: 'settings', label: 'Configuración', icon: 'sliders', title: 'Configuración', subtitle: 'Administra tus ambientes (dominios), proveedor SMTP activo y credenciales.' },
 ];
 
 function activeProvider() {
@@ -2728,191 +2728,59 @@ function renderPortalSection(o, s) {
     `;
   }
 
-  /* --- TAB: DOMAINS & DNS --- */
+  /* --- TAB: DNS (SCOPED TO ACTIVE DOMAIN ENVIRONMENT) --- */
   if (state.dashTab === 'dns') {
-    const mode = activeProvider();
     const suggest = state.dnsBundle?.suggest;
     const check = state.dnsBundle?.check;
-    const dui = state.domainsUi;
-    const domainList = dui.loaded
-      ? dui.items
-      : (o.domains || []).map((d) => ({ ...d, mailboxesCount: null, aliasesCount: null, messagesCount: null }));
+
+    if (!s.domain) {
+      return `
+        <div class="card">
+          <div class="card-body">
+            <div class="empty-state">
+              <div class="empty-state-ico">${ICONS.globe}</div>
+              <h3>Sin ambiente de dominio activo</h3>
+              <p>Agrega un dominio en <strong>Configuración</strong> para revisar sus registros DNS y entregabilidad.</p>
+              <button type="button" class="btn btn-primary btn-sm mt-1" data-tab="settings">${ICONS.sliders} Ir a Configuración</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
 
     return `
       <div class="card">
         <div class="card-header">
           <div>
-            <h2>Dominios de correo (${domainList.length})</h2>
-            <p>Agrega todos los dominios que necesites, selecciona cuál usar o elimina un dominio con toda su configuración de correo.</p>
+            <h2>Estado DNS y Anti-Spam · <code>${esc(s.domain)}</code></h2>
+            <p>Comprobación en vivo de registros de autenticación para el ambiente activo.</p>
           </div>
-          <div class="actions">
-            <button type="button" class="btn ${dui.showAddForm ? 'btn-secondary' : 'btn-primary'} btn-sm" data-action="toggle-add-domain">
-              ${dui.showAddForm ? `${ICONS.x} Cerrar formulario` : `${ICONS.plus} Agregar dominio`}
-            </button>
-          </div>
+          <button type="button" class="btn btn-secondary btn-sm" data-action="reload-dns">${ICONS.refresh} Comprobar ahora</button>
         </div>
         <div class="card-body">
-          ${dui.showAddForm || !domainList.length ? `
-            <form id="add-domain-form" class="domain-add-box mb-2">
-              <div class="domain-add-head">
-                <strong>Nuevo dominio de correo</strong>
-                <span>${mode === 'coolify'
-                  ? 'Se creará automáticamente su buzón emisor, enrutamiento de respuestas y clave DKIM RSA 2048.'
-                  : mode === 'cpanel'
-                    ? 'Debe existir como dominio o Addon Domain en tu cuenta de cPanel conectada.'
-                    : 'Se registrará con tu servidor SMTP para poder seleccionarlo o enviar desde él.'}</span>
+          ${check ? renderDnsStatusCards(check) : `
+            <div class="callout info mb-2">
+              <div class="callout-ico">${ICONS.info}</div>
+              <div class="callout-body">
+                <h3>Sin comprobación reciente</h3>
+                <p>Pulsa “Comprobar ahora” para consultar el estado actual de los registros DNS de <code>${esc(s.domain)}</code>.</p>
               </div>
-
-              ${dui.discovered.length ? `
-                <div class="domain-discovered-row">
-                  <span>Detectados en cPanel:</span>
-                  ${dui.discovered.map((d) => `
-                    <button type="button" class="btn btn-soft btn-sm" data-pick-discovered="${esc(d)}">${ICONS.plus} ${esc(d)}</button>
-                  `).join('')}
-                </div>
-              ` : ''}
-
-              <div class="form-grid-3">
-                <div class="field">
-                  <label for="dom-new-name">Dominio o subdominio</label>
-                  <input id="dom-new-name" name="domain" type="text" required value="${esc(dui.prefillDomain)}" placeholder="ej. nuevodominio.com" autocomplete="off" />
-                </div>
-                <div class="field">
-                  <label for="dom-new-local">Usuario remitente inicial</label>
-                  <input id="dom-new-local" name="fromLocalPart" type="text" required value="noreply" placeholder="noreply" autocomplete="off" />
-                </div>
-                <div class="field">
-                  <label for="dom-new-fromname">Nombre visible</label>
-                  <input id="dom-new-fromname" name="fromName" type="text" required value="Dispatch" placeholder="Mi Marca" />
-                </div>
-              </div>
-
-              <div class="form-grid-2">
-                <div class="field">
-                  <label for="dom-new-pass">Contraseña del buzón inicial (opcional)</label>
-                  <div class="input-wrap">
-                    <input id="dom-new-pass" name="password" type="password" minlength="6" autocomplete="new-password" placeholder="Vacío = autogenerar clave segura" />
-                    <button type="button" class="input-eye" data-toggle-pw="dom-new-pass" aria-label="Mostrar contraseña">${ICONS.eye}</button>
-                  </div>
-                </div>
-                <div class="field" style="display:flex;align-items:flex-end">
-                  <label class="toggle-row" for="dom-new-activate" style="width:100%;margin:0">
-                    <span class="toggle-info">
-                      <strong>Dejar activo al crear</strong>
-                      <span>Seleccionar este dominio inmediatamente para trabajar.</span>
-                    </span>
-                    <span class="switch">
-                      <input type="checkbox" id="dom-new-activate" name="activate" checked />
-                      <span class="switch-track"></span>
-                    </span>
-                  </label>
-                </div>
-              </div>
-
-              <div class="actions mt-1">
-                <button type="submit" class="btn btn-primary">${ICONS.plus} Agregar y configurar dominio</button>
-                ${domainList.length ? `<button type="button" class="btn btn-secondary" data-action="toggle-add-domain">Cancelar</button>` : ''}
-              </div>
-            </form>
-          ` : ''}
-
-          ${domainList.length ? `
-            <div class="domain-cards-grid">
-              ${domainList.map((item) => {
-                const isConfirming = dui.confirmDelete === item.domain;
-                return `
-                  <div class="domain-item-card ${item.active ? 'active' : ''}">
-                    <div class="domain-item-top">
-                      <div class="domain-item-title">
-                        <span class="domain-globe">${ICONS.globe}</span>
-                        <div>
-                          <strong>${esc(item.domain)}</strong>
-                          <span class="domain-sender">${esc(item.fromName || 'Dispatch')} &lt;${esc(item.fromEmail || `noreply@${item.domain}`)}&gt;</span>
-                        </div>
-                      </div>
-                      <div class="domain-item-badges">
-                        ${item.active ? '<span class="badge badge-ok"><span class="badge-dot"></span>Activo</span>' : ''}
-                        ${item.dkimReady ? '<span class="badge badge-info">DKIM listo</span>' : ''}
-                      </div>
-                    </div>
-
-                    ${item.mailboxesCount !== null ? `
-                      <div class="domain-stats-row">
-                        <span><strong>${item.mailboxesCount}</strong> buzones</span>
-                        <span>·</span>
-                        <span><strong>${item.aliasesCount}</strong> máscaras</span>
-                        <span>·</span>
-                        <span><strong>${item.messagesCount}</strong> mensajes</span>
-                      </div>
-                    ` : ''}
-
-                    ${isConfirming ? `
-                      <div class="domain-delete-confirm">
-                        <p>
-                          <strong>¿Eliminar <code>${esc(item.domain)}</code> y todo su correo?</strong><br/>
-                          Se borrarán permanentemente del servidor sus buzones${item.mailboxesCount !== null ? ` (${item.mailboxesCount})` : ''}, máscaras${item.aliasesCount !== null ? ` (${item.aliasesCount})` : ''}, claves DKIM y mensajes recibidos.
-                        </p>
-                        <div class="actions">
-                          <button type="button" class="btn btn-danger-solid btn-sm" data-confirm-del-domain="${esc(item.domain)}">${ICONS.trash} Sí, borrar todo</button>
-                          <button type="button" class="btn btn-secondary btn-sm" data-cancel-del-domain>Cancelar</button>
-                        </div>
-                      </div>
-                    ` : `
-                      <div class="domain-item-actions">
-                        ${item.active
-                          ? `<span class="domain-active-hint">${ICONS.checkCircle} Dominio en uso actualmente</span>`
-                          : `<button type="button" class="btn btn-soft btn-sm" data-activate-domain="${esc(item.domain)}">Usar este dominio</button>`}
-                        <button type="button" class="btn btn-danger btn-sm" data-ask-del-domain="${esc(item.domain)}" title="Eliminar dominio y su configuración">${ICONS.trash} Eliminar</button>
-                      </div>
-                    `}
-                  </div>
-                `;
-              }).join('')}
-            </div>
-          ` : `
-            <div class="empty-state">
-              <div class="empty-state-ico">${ICONS.globe}</div>
-              <h3>No hay dominios configurados</h3>
-              <p>Agrega tu primer dominio arriba para empezar a enviar correos, crear buzones y configurar máscaras.</p>
             </div>
           `}
+
+          ${suggest?.providerHint ? `
+            <div class="callout info mb-2">
+              <div class="callout-ico">${ICONS.globe}</div>
+              <div class="callout-body">
+                <h3>Guía para tu proveedor</h3>
+                <p>${esc(suggest.providerHint)}</p>
+              </div>
+            </div>
+          ` : ''}
+
+          ${renderDnsRecordsTable(suggest)}
         </div>
       </div>
-
-      ${s.domain && mode !== 'cpanel' ? `
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <h2>Estado DNS y Anti-Spam · <code>${esc(s.domain)}</code></h2>
-              <p>Comprobación en vivo de registros de autenticación para el dominio seleccionado.</p>
-            </div>
-            <button type="button" class="btn btn-secondary btn-sm" data-action="reload-dns">${ICONS.refresh} Comprobar ahora</button>
-          </div>
-          <div class="card-body">
-            ${check ? renderDnsStatusCards(check) : `
-              <div class="callout info mb-2">
-                <div class="callout-ico">${ICONS.info}</div>
-                <div class="callout-body">
-                  <h3>Sin comprobación reciente</h3>
-                  <p>Pulsa “Comprobar ahora” para consultar el estado actual de los registros DNS de <code>${esc(s.domain)}</code>.</p>
-                </div>
-              </div>
-            `}
-
-            ${suggest?.providerHint ? `
-              <div class="callout info mb-2">
-                <div class="callout-ico">${ICONS.globe}</div>
-                <div class="callout-body">
-                  <h3>Guía para tu proveedor</h3>
-                  <p>${esc(suggest.providerHint)}</p>
-                </div>
-              </div>
-            ` : ''}
-
-            ${renderDnsRecordsTable(suggest)}
-          </div>
-        </div>
-      ` : ''}
     `;
   }
 
@@ -2980,9 +2848,14 @@ function renderPortalSection(o, s) {
       `;
     }
 
-    const domains = cm.domains.length ? cm.domains : (s.domain ? [s.domain] : []);
+    const activeDom = s.domain || '';
+    const domains = cm.domains.length ? cm.domains : (activeDom ? [activeDom] : []);
+    const scopeToActive = Boolean(activeDom && domains.includes(activeDom));
     const q = cm.query.trim().toLowerCase();
-    const filteredEmails = (cm.emails || []).filter((e) => !q || e.email.includes(q) || e.domain.includes(q));
+    const filteredEmails = (cm.emails || []).filter((e) => {
+      if (scopeToActive && e.domain !== activeDom && !String(e.email || '').endsWith(`@${activeDom}`)) return false;
+      return !q || e.email.includes(q) || e.domain.includes(q);
+    });
 
     return `
       <div class="cpanel-conn-bar">
@@ -3014,9 +2887,9 @@ function renderPortalSection(o, s) {
                 <div class="email-compose-addon">
                   <input id="cp-new-user" name="email" type="text" required placeholder="noreply" autocomplete="off" />
                   <span class="at-sep">@</span>
-                  <select id="cp-new-domain" name="domain" required>
-                    ${domains.map((d) => `<option value="${esc(d)}" ${d === s.domain ? 'selected' : ''}>${esc(d)}</option>`).join('')}
-                  </select>
+                  ${scopeToActive
+                    ? `<span class="domain-locked-addon">${esc(activeDom)}</span><input type="hidden" id="cp-new-domain" name="domain" value="${esc(activeDom)}" />`
+                    : `<select id="cp-new-domain" name="domain" required>${domains.map((d) => `<option value="${esc(d)}" ${d === s.domain ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select>`}
                 </div>
               </div>
               <div class="field">
@@ -3236,14 +3109,160 @@ function renderPortalSection(o, s) {
     `;
   }
 
-  /* --- TAB: SETTINGS --- */
+  /* --- TAB: SETTINGS (CENTRAL CONFIGURATION HUB: ENVIRONMENTS + PROVIDER) --- */
   if (state.dashTab === 'settings') {
     const mode = activeProvider();
     const isCpanelMode = mode === 'cpanel';
     const isCoolifyMode = mode === 'coolify';
     const cpConnected = Boolean(o.cpanel?.connected);
+    const dui = state.domainsUi;
+    const domainList = dui.loaded
+      ? dui.items
+      : (o.domains || []).map((d) => ({ ...d, mailboxesCount: null, aliasesCount: null, messagesCount: null }));
 
     return `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Ambientes de Dominio (${domainList.length})</h2>
+            <p>Cada dominio funciona como un ambiente aislado (buzones, máscaras, bandeja, DNS y DKIM). Aquí agregas o eliminas dominios; para cambiar de ambiente usa el selector de la barra lateral.</p>
+          </div>
+          <div class="actions">
+            <button type="button" class="btn ${dui.showAddForm ? 'btn-secondary' : 'btn-primary'} btn-sm" data-action="toggle-add-domain">
+              ${dui.showAddForm ? `${ICONS.x} Cerrar` : `${ICONS.plus} Nuevo dominio`}
+            </button>
+          </div>
+        </div>
+        <div class="card-body">
+          ${dui.showAddForm || !domainList.length ? `
+            <form id="add-domain-form" class="domain-add-box mb-2">
+              <div class="domain-add-head">
+                <strong>Agregar nuevo ambiente de dominio</strong>
+                <span>${isCoolifyMode
+                  ? 'Se creará automáticamente su buzón emisor, enrutamiento de respuestas y clave DKIM RSA 2048 en Coolify.'
+                  : isCpanelMode
+                    ? 'Debe existir como dominio o Addon Domain en tu cuenta de cPanel conectada (o conéctala en cPanel Mail para importarlos automáticamente).'
+                    : 'Se registrará con tu servidor SMTP para seleccionarlo como ambiente de trabajo.'}</span>
+              </div>
+
+              ${dui.discovered.length ? `
+                <div class="domain-discovered-row">
+                  <span>Detectados en cPanel:</span>
+                  ${dui.discovered.map((d) => `
+                    <button type="button" class="btn btn-soft btn-sm" data-pick-discovered="${esc(d)}">${ICONS.plus} ${esc(d)}</button>
+                  `).join('')}
+                </div>
+              ` : ''}
+
+              <div class="form-grid-3">
+                <div class="field">
+                  <label for="dom-new-name">Dominio o subdominio</label>
+                  <input id="dom-new-name" name="domain" type="text" required value="${esc(dui.prefillDomain)}" placeholder="ej. nuevodominio.com" autocomplete="off" />
+                </div>
+                <div class="field">
+                  <label for="dom-new-local">Usuario remitente inicial</label>
+                  <input id="dom-new-local" name="fromLocalPart" type="text" required value="noreply" placeholder="noreply" autocomplete="off" />
+                </div>
+                <div class="field">
+                  <label for="dom-new-fromname">Nombre visible</label>
+                  <input id="dom-new-fromname" name="fromName" type="text" required value="Dispatch" placeholder="Mi Marca" />
+                </div>
+              </div>
+
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="dom-new-pass">Contraseña del buzón inicial (opcional)</label>
+                  <div class="input-wrap">
+                    <input id="dom-new-pass" name="password" type="password" minlength="6" autocomplete="new-password" placeholder="Vacío = autogenerar clave segura" />
+                    <button type="button" class="input-eye" data-toggle-pw="dom-new-pass" aria-label="Mostrar contraseña">${ICONS.eye}</button>
+                  </div>
+                </div>
+                <div class="field" style="display:flex;align-items:flex-end">
+                  <label class="toggle-row" for="dom-new-activate" style="width:100%;margin:0">
+                    <span class="toggle-info">
+                      <strong>Cambiar a este ambiente al crear</strong>
+                      <span>Activar este dominio inmediatamente en todo el panel.</span>
+                    </span>
+                    <span class="switch">
+                      <input type="checkbox" id="dom-new-activate" name="activate" checked />
+                      <span class="switch-track"></span>
+                    </span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="actions mt-1">
+                <button type="submit" class="btn btn-primary">${ICONS.plus} Crear ambiente</button>
+                ${domainList.length ? `<button type="button" class="btn btn-secondary" data-action="toggle-add-domain">Cancelar</button>` : ''}
+              </div>
+            </form>
+          ` : ''}
+
+          ${domainList.length ? `
+            <div class="domain-cards-grid">
+              ${domainList.map((item) => {
+                const isConfirming = dui.confirmDelete === item.domain;
+                const provInfo = providerMeta(item.provider || mode);
+                return `
+                  <div class="domain-item-card ${item.active ? 'active' : ''}">
+                    <div class="domain-item-top">
+                      <div class="domain-item-title">
+                        <span class="domain-globe">${ICONS.globe}</span>
+                        <div>
+                          <strong>${esc(item.domain)}</strong>
+                          <span class="domain-sender">${esc(item.fromName || 'Dispatch')} &lt;${esc(item.fromEmail || `noreply@${item.domain}`)}&gt;</span>
+                        </div>
+                      </div>
+                      <div class="domain-item-badges">
+                        ${item.active ? '<span class="badge badge-ok"><span class="badge-dot"></span>Activo</span>' : ''}
+                        <span class="badge badge-neutral">${esc(provInfo.label)}</span>
+                        ${item.dkimReady ? '<span class="badge badge-info">DKIM</span>' : ''}
+                      </div>
+                    </div>
+
+                    ${item.mailboxesCount !== null ? `
+                      <div class="domain-stats-row">
+                        <span><strong>${item.mailboxesCount}</strong> buzones</span>
+                        <span>·</span>
+                        <span><strong>${item.aliasesCount}</strong> máscaras</span>
+                        <span>·</span>
+                        <span><strong>${item.messagesCount}</strong> mensajes</span>
+                      </div>
+                    ` : ''}
+
+                    ${isConfirming ? `
+                      <div class="domain-delete-confirm">
+                        <p>
+                          <strong>¿Eliminar ambiente <code>${esc(item.domain)}</code> por completo?</strong><br/>
+                          Se borrarán del servidor sus buzones${item.mailboxesCount !== null ? ` (${item.mailboxesCount})` : ''}, máscaras${item.aliasesCount !== null ? ` (${item.aliasesCount})` : ''}, claves DKIM y mensajes recibidos.
+                        </p>
+                        <div class="actions">
+                          <button type="button" class="btn btn-danger-solid btn-sm" data-confirm-del-domain="${esc(item.domain)}">${ICONS.trash} Sí, borrar todo</button>
+                          <button type="button" class="btn btn-secondary btn-sm" data-cancel-del-domain>Cancelar</button>
+                        </div>
+                      </div>
+                    ` : `
+                      <div class="domain-item-actions">
+                        ${item.active
+                          ? `<span class="domain-active-hint">${ICONS.checkCircle} Ambiente activo</span>`
+                          : `<button type="button" class="btn btn-soft btn-sm" data-activate-domain="${esc(item.domain)}">Cambiar a este ambiente</button>`}
+                        <button type="button" class="btn btn-danger btn-sm" data-ask-del-domain="${esc(item.domain)}" title="Eliminar dominio y toda su configuración">${ICONS.trash} Eliminar</button>
+                      </div>
+                    `}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : `
+            <div class="empty-state">
+              <div class="empty-state-ico">${ICONS.globe}</div>
+              <h3>No hay ambientes configurados</h3>
+              <p>Agrega tu primer dominio arriba para empezar a trabajar.</p>
+            </div>
+          `}
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-header">
           <div>
@@ -3530,10 +3549,8 @@ function renderMailboxesHub(o, s) {
     </div>
   ` : '';
 
-  const domainOptions = [...new Set([...domains, ...(mode === 'coolify' && defaultDomain && !defaultDomain.startsWith('m.') ? [`m.${defaultDomain}`] : [])])];
-  const domainFieldHtml = mode === 'coolify'
-    ? `<input id="al-domain" name="domain" type="text" required list="hub-domains-list" value="${esc(defaultDomain)}" placeholder="${esc(defaultDomain)}" autocomplete="off" /><datalist id="hub-domains-list">${domainOptions.map((d) => `<option value="${esc(d)}"></option>`).join('')}</datalist>`
-    : `<select id="al-domain" name="domain">${domains.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}</select>`;
+  const activeDomain = s.domain || defaultDomain;
+  const domainLockedAddon = `<span class="domain-locked-addon">${esc(activeDomain)}</span><input type="hidden" id="al-domain" name="domain" value="${esc(activeDomain)}" />`;
 
   let body = '';
 
@@ -3544,7 +3561,7 @@ function renderMailboxesHub(o, s) {
       <div class="card">
         <div class="card-header">
           <div>
-            <h2>Crear correos enmascarados</h2>
+            <h2>Crear correos enmascarados · <code>@${esc(activeDomain)}</code></h2>
             <p>Todo lo que llegue a estas máscaras se conserva con su remitente original, se reenvía a tu correo destino con prefijo visible y puedes responder <strong>como la máscara original</strong>.</p>
           </div>
           <div class="filter-pills" role="group" aria-label="Tipo de creación">
@@ -3555,6 +3572,7 @@ function renderMailboxesHub(o, s) {
         <div class="card-body">
           <form id="hub-alias-form" style="max-width:780px">
             ${isBatch ? `
+              <input type="hidden" id="al-domain" name="domain" value="${esc(activeDomain)}" />
               <div class="form-grid-3">
                 <div class="field">
                   <label for="al-prefix">Prefijo</label>
@@ -3572,17 +3590,13 @@ function renderMailboxesHub(o, s) {
 
               <div class="batch-preview" id="batch-preview">
                 <span>Se crearán:</span>
-                <code>mail1@${esc(defaultDomain)}</code>
-                <code>mail2@${esc(defaultDomain)}</code>
+                <code>mail1@${esc(activeDomain)}</code>
+                <code>mail2@${esc(activeDomain)}</code>
                 <span>…</span>
-                <code>mail10@${esc(defaultDomain)}</code>
+                <code>mail10@${esc(activeDomain)}</code>
               </div>
 
-              <div class="form-grid-3">
-                <div class="field">
-                  <label for="al-domain">Dominio</label>
-                  ${domainFieldHtml}
-                </div>
+              <div class="form-grid-2">
                 <div class="field">
                   <label for="al-forward">Reenviar todos a (tu correo real)</label>
                   <input id="al-forward" name="forwardTo" type="email" required value="${esc(defaultForward)}" placeholder="admin@dominio.com" />
@@ -3599,7 +3613,7 @@ function renderMailboxesHub(o, s) {
                   <div class="email-compose-addon">
                     <input id="al-single-user" name="email" type="text" required placeholder="mail1" autocomplete="off" />
                     <span class="at-sep">@</span>
-                    ${domainFieldHtml}
+                    ${domainLockedAddon}
                   </div>
                 </div>
                 <div class="field">
@@ -3860,9 +3874,8 @@ function renderMailboxesHub(o, s) {
                 <div class="email-compose-addon">
                   <input id="mb-new-user" name="email" type="text" required placeholder="soporte" autocomplete="off" />
                   <span class="at-sep">@</span>
-                  <select id="mb-new-domain" name="domain">
-                    ${domains.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}
-                  </select>
+                  <span class="domain-locked-addon">${esc(activeDomain)}</span>
+                  <input type="hidden" id="mb-new-domain" name="domain" value="${esc(activeDomain)}" />
                 </div>
               </div>
               <div class="field">
@@ -4199,12 +4212,23 @@ function renderDashboard() {
           ${renderBrand('SMTP Mail API')}
         </div>
 
-        <div class="sidebar-mode-card">
-          <div class="sidebar-mode-info">
-            <span>Modo activo</span>
-            <strong>${ICONS[modeInfo.icon]} ${esc(modeInfo.label)}</strong>
+        <div class="sidebar-env-card">
+          <div class="sidebar-env-head">
+            <span>Ambiente activo</span>
+            <span class="sidebar-env-mode">${esc(modeInfo.label)}</span>
           </div>
-          <button type="button" class="sidebar-mode-btn" data-tab="settings">Cambiar</button>
+          ${managedDomains.length ? `
+            <select id="global-domain-switcher" class="sidebar-env-select" data-env-switcher aria-label="Cambiar ambiente de dominio">
+              ${managedDomains.map((d) => `
+                <option value="${esc(d.domain)}" ${(d.domain === s.domain || d.active) ? 'selected' : ''}>${esc(d.domain)}</option>
+              `).join('')}
+            </select>
+          ` : `
+            <div class="sidebar-env-empty">Sin dominio configurado</div>
+          `}
+          <button type="button" class="sidebar-env-manage" data-tab="settings">
+            ${ICONS.sliders} Configurar ambientes
+          </button>
         </div>
 
         <div class="sidebar-section-label">Portal</div>
@@ -4231,7 +4255,16 @@ function renderDashboard() {
         <!-- Mobile Header & Nav -->
         <div class="mobile-header">
           ${renderBrand('SMTP Mail API')}
-          <button type="button" class="btn btn-secondary btn-sm" data-action="logout">${ICONS.logout} Salir</button>
+          <div class="mobile-header-right">
+            ${managedDomains.length ? `
+              <select class="mobile-env-select" data-env-switcher aria-label="Ambiente activo">
+                ${managedDomains.map((d) => `
+                  <option value="${esc(d.domain)}" ${(d.domain === s.domain || d.active) ? 'selected' : ''}>${esc(d.domain)}</option>
+                `).join('')}
+              </select>
+            ` : ''}
+            <button type="button" class="btn btn-secondary btn-sm" data-action="logout">${ICONS.logout}</button>
+          </div>
         </div>
         <nav class="mobile-nav" aria-label="Navegación móvil">
           ${navButtons}
@@ -4267,24 +4300,11 @@ function renderDashboard() {
                 <div class="kpi-value" title="${esc(s.smtpHost || '—')}:${esc(s.smtpPort || '')}">${esc(s.smtpHost || '—')}:${esc(s.smtpPort || '')}</div>
               </div>
             </div>
-            <div class="kpi-card kpi-domain-card">
+            <div class="kpi-card">
               <div class="kpi-ico">${ICONS.globe}</div>
               <div class="kpi-meta">
-                <div class="kpi-label">Dominio activo</div>
-                ${managedDomains.length ? `
-                  <div class="kpi-domain-row">
-                    <select id="global-domain-switcher" class="kpi-domain-select" aria-label="Seleccionar dominio activo">
-                      ${managedDomains.map((d) => `
-                        <option value="${esc(d.domain)}" ${(d.domain === s.domain || d.active) ? 'selected' : ''}>${esc(d.domain)}</option>
-                      `).join('')}
-                    </select>
-                    <button type="button" class="kpi-domain-add" data-action="quick-add-domain" title="Agregar o administrar dominios">${ICONS.plus}</button>
-                  </div>
-                ` : `
-                  <div class="kpi-domain-row">
-                    <button type="button" class="btn btn-primary btn-sm" data-action="quick-add-domain">${ICONS.plus} Agregar dominio</button>
-                  </div>
-                `}
+                <div class="kpi-label">Ambiente</div>
+                <div class="kpi-value" title="${esc(s.domain || 'Sin dominio')}">${esc(s.domain || 'Sin dominio')}</div>
               </div>
             </div>
           </section>
@@ -4331,10 +4351,15 @@ function bindDashboard() {
       state.cpanelMail.rowAction = null;
       if (nextTab === 'dns') {
         renderDashboard();
-        await Promise.all([
-          loadDomainsOverview(),
-          !state.dnsBundle ? loadDns({ silent: true }) : Promise.resolve(),
-        ]);
+        if (!state.dnsBundle) {
+          await loadDns({ silent: true });
+          renderDashboard();
+        }
+        return;
+      }
+      if (nextTab === 'settings') {
+        renderDashboard();
+        await loadDomainsOverview();
         renderDashboard();
         return;
       }
@@ -4545,7 +4570,9 @@ function bindDashboard() {
       state.cpanelMail.domains = data.domains || [];
       state.cpanelMail.emails = data.emails || [];
       state.cpanelMail.loaded = true;
-      toast('cPanel conectado correctamente');
+      await refreshOverview();
+      await loadDomainsOverview();
+      toast(`cPanel conectado (${(data.domains || []).length} dominio${(data.domains || []).length === 1 ? '' : 's'} sincronizado${(data.domains || []).length === 1 ? '' : 's'})`);
       renderDashboard();
     } catch (err) {
       setBtnLoading(btn, false);
@@ -4918,30 +4945,17 @@ function bindDashboard() {
 }
 
 function bindDomainsManager() {
-  // Global Domain Switcher in KPI header (works on every tab)
-  const switcher = document.getElementById('global-domain-switcher');
-  switcher?.addEventListener('change', async (e) => {
-    const nextDom = e.target.value;
-    if (!nextDom) return;
-    switcher.disabled = true;
-    await switchWorkspaceDomain(nextDom);
-  });
-
-  app.querySelectorAll('[data-action="quick-add-domain"]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      state.dashTab = 'dns';
-      state.domainsUi.showAddForm = true;
-      renderDashboard();
-      await Promise.all([
-        loadDomainsOverview(),
-        !state.dnsBundle ? loadDns({ silent: true }) : Promise.resolve(),
-      ]);
-      renderDashboard();
-      document.getElementById('dom-new-name')?.focus();
+  // Global Domain Environment Switcher (Sidebar + Mobile Header)
+  app.querySelectorAll('[data-env-switcher]').forEach((sel) => {
+    sel.addEventListener('change', async (e) => {
+      const nextDom = e.target.value;
+      if (!nextDom) return;
+      sel.disabled = true;
+      await switchWorkspaceDomain(nextDom);
     });
   });
 
-  if (state.dashTab !== 'dns') return;
+  if (state.dashTab !== 'settings') return;
 
   app.querySelectorAll('[data-action="toggle-add-domain"]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -5487,9 +5501,11 @@ async function loadCpanelMail() {
 async function loadMailboxesHub() {
   state.hub.loading = true;
   try {
+    const activeDom = state.overview?.settings?.domain || '';
+    const qs = activeDom ? `?domain=${encodeURIComponent(activeDom)}` : '';
     const [hubData, msgData] = await Promise.all([
-      api('/api/mailboxes'),
-      api('/api/mailboxes/messages'),
+      api(`/api/mailboxes${qs}`),
+      api(`/api/mailboxes/messages${qs}`),
     ]);
     state.hub.domains = hubData.domains || [];
     state.hub.collectorEmail = hubData.collectorEmail || '';
@@ -5509,7 +5525,9 @@ async function loadMailboxesHub() {
 
 async function loadInboxMessages() {
   try {
-    const data = await api('/api/mailboxes/messages');
+    const activeDom = state.overview?.settings?.domain || '';
+    const qs = activeDom ? `?domain=${encodeURIComponent(activeDom)}` : '';
+    const data = await api(`/api/mailboxes/messages${qs}`);
     state.hub.messages = data.messages || [];
     state.hub.imap = data.imap || state.hub.imap;
   } catch (err) {

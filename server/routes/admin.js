@@ -19,6 +19,7 @@ const {
   checkDns,
   extractDomain,
 } = require('../services/mail');
+const { syncCpanelDomainsIntoEnvironments } = require('../services/domains');
 const {
   normalizeCpanelUrl,
   testCpanelConnection,
@@ -226,10 +227,17 @@ router.post('/cpanel/connect', async (req, res) => {
       token: creds.cpanelToken,
       allowSelfSigned: creds.allowSelfSigned,
     });
+    const syncedDomains = await syncCpanelDomainsIntoEnvironments({
+      domains,
+      emails,
+      creds,
+      activateFirstIfCpanel: true,
+    });
     res.json({
       ok: true,
       cpanel: publicCpanelStatus(),
       domains,
+      syncedDomains,
       emails,
     });
   } catch (err) {

@@ -37,19 +37,32 @@ router.use(requireAdminOrApiKey);
 /* ============================================================================
    OVERVIEW: MAILBOXES + ALIASES + DOMAINS + IMAP STATUS
    ============================================================================ */
-router.get('/', async (_req, res) => {
+router.get('/', async (req, res) => {
   try {
-    const [domains, mailboxes] = await Promise.all([
+    const [domains, allMailboxes] = await Promise.all([
       getAvailableDomains(),
       listAllMailboxes(),
     ]);
-    const mxCheck = await checkInboundMxStatus(domains[0]);
+    const filterDom = String(req.query.domain || '').trim().toLowerCase();
+    const activeDom = filterDom || domains[0] || '';
+    const suffix = filterDom ? `@${filterDom}` : '';
+    const mailboxes = filterDom
+      ? allMailboxes.filter((m) => m.domain === filterDom || String(m.email).endsWith(suffix))
+      : allMailboxes;
+    const allAliases = listAliases();
+    const aliases = filterDom
+      ? allAliases.filter((a) => a.domain === filterDom || String(a.email).endsWith(suffix))
+      : allAliases;
+    const mxCheck = await checkInboundMxStatus(activeDom);
     res.json({
       provider: getActiveProvider(),
-      collectorEmail: getCollectorEmail(),
+      activeDomain: activeDom,
+      collectorEmail: getCollectorEmail(activeDom),
       domains,
       mailboxes,
-      aliases: listAliases(),
+      aliases,
+      totalMailboxes: allMailboxes.length,
+      totalAliases: allAliases.length,
       imap: getImapStatus(),
       mxCheck,
     });
@@ -165,8 +178,17 @@ router.delete('/aliases/:email', async (req, res) => {
    ============================================================================ */
 router.get('/messages', (req, res) => {
   const alias = String(req.query.alias || '');
+  const domainFilter = String(req.query.domain || '').trim().toLowerCase();
   const limit = Number(req.query.limit) || 100;
-  const messages = listInboxMessages({ alias, limit }).map((m) => ({
+  let rows = listInboxMessages({ alias, limit });
+  if (domainFilter) {
+    const suffix = `@${domainFilter}`;
+    rows = rows.filter((m) =>
+      String(m.alias_email || '').toLowerCase().endsWith(suffix) ||
+      String(m.to_email || '').toLowerCase().endsWith(suffix)
+    );
+  }
+  const messages = rows.map((m) => ({
     id: m.id,
     alias_email: m.alias_email,
     from_email: m.from_email,

@@ -445,6 +445,62 @@ async function removeDomainCascade(domain) {
   };
 }
 
+/**
+ * Syncs domains discovered from a connected cPanel account into managed domain environments
+ * so the user can switch seamlessly between Coolify and cPanel domain workspaces.
+ */
+async function syncCpanelDomainsIntoEnvironments({ domains = [], emails = [], creds = null, activateFirstIfCpanel = true }) {
+  const synced = [];
+  const currentActive = listManagedDomains().find((d) => d.active);
+  const inCpanelMode = getActiveProvider() === 'cpanel';
+  let activated = false;
+
+  for (const rawDom of domains) {
+    const dom = extractDomain(rawDom);
+    if (!dom || !DOMAIN_RE.test(dom)) continue;
+
+    const existing = findManagedDomain(dom);
+    const matchingEmail = (emails || []).find((e) => e.domain === dom || String(e.email || '').endsWith(`@${dom}`));
+    const fromEmail = existing?.from_email || matchingEmail?.email || `noreply@${dom}`;
+
+    let smtpHost = existing?.smtp_host || `mail.${dom}`;
+    let smtpPort = existing?.smtp_port || 465;
+    let smtpSecure = existing?.smtp_secure !== undefined ? Boolean(existing.smtp_secure) : true;
+
+    if (creds && !existing) {
+      try {
+        const cfg = await getCpanelClientSettings({ ...creds, email: fromEmail });
+        smtpHost = cfg.smtpHost || smtpHost;
+        smtpPort = cfg.smtpPort || smtpPort;
+        smtpSecure = cfg.smtpSecure;
+      } catch {}
+    }
+
+    const shouldActivate =
+      !activated &&
+      activateFirstIfCpanel &&
+      inCpanelMode &&
+      (!currentActive || !domains.includes(currentActive.domain));
+
+    if (shouldActivate) activated = true;
+
+    const rec = upsertManagedDomain({
+      domain: dom,
+      provider: 'cpanel',
+      fromEmail,
+      fromName: existing?.from_name || dom,
+      smtpHost,
+      smtpPort,
+      smtpSecure,
+      smtpUser: existing?.smtp_user || fromEmail,
+      active: shouldActivate ? true : undefined,
+    });
+    synced.push(rec.domain);
+  }
+
+  return synced;
+}
+
 module.exports = {
   normalizeDomainInput,
   ensureDmsDkimForDomain,
@@ -453,4 +509,5 @@ module.exports = {
   addDomain,
   switchActiveDomain,
   removeDomainCascade,
+  syncCpanelDomainsIntoEnvironments,
 };
