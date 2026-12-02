@@ -328,8 +328,10 @@ function getApiOperations() {
       path: '/api/mail/send',
       description: 'Envía un correo transaccional o HTML usando tu proveedor SMTP activo (Coolify, cPanel o externo).',
       payload: {
+        from,
+        fromName: state.overview?.settings?.fromName || 'Mi Empresa',
         to: 'destino@ejemplo.com',
-        subject: 'Hola desde Dispatch',
+        subject: 'Hola desde Correo API',
         html: `<h1>Funciona</h1><p>Enviado desde ${from}.</p>`,
         text: `Funciona. Enviado desde ${from}.`,
       },
@@ -2584,8 +2586,9 @@ function renderPortalSection(o, s) {
           <div class="card-body">
             <form id="test-form">
               <div class="field">
-                <label>Remitente configurado</label>
-                <input type="text" value="${esc(s.fromName ? `${s.fromName} <${s.fromEmail}>` : (s.fromEmail || '—'))}" readonly />
+                <label for="test-from">Enviar desde (remitente)</label>
+                <input id="test-from" name="from" type="email" required value="${esc(s.fromEmail || '')}" placeholder="ventas@${esc(s.domain || 'tudominio.com')}" />
+                <span class="field-hint">Por defecto usa tu buzón activo, o puedes escribir otro correo de <code>${esc(s.domain || 'tu dominio')}</code>.</span>
               </div>
               <div class="field">
                 <label for="test-to">Correo de destino</label>
@@ -4818,13 +4821,15 @@ function bindDashboard() {
   const testForm = document.getElementById('test-form');
   testForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const to = new FormData(testForm).get('to');
+    const fd = new FormData(testForm);
+    const to = String(fd.get('to') || '').trim();
+    const from = String(fd.get('from') || '').trim();
     const btn = document.getElementById('test-submit');
     setBtnLoading(btn, true, 'Enviando…');
     try {
       const res = await api('/api/mail/test', {
         method: 'POST',
-        body: JSON.stringify({ to }),
+        body: JSON.stringify({ to, ...(from ? { from } : {}) }),
       });
       state.testResult = {
         ok: true,

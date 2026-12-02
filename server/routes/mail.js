@@ -62,30 +62,33 @@ router.post('/test', requireAdmin, async (req, res) => {
 
   const schema = z.object({
     to: z.string().email(),
+    from: z.string().email().optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: 'Email de destino inválido' });
+    return res.status(400).json({ error: 'Email de destino o remitente inválido' });
   }
 
   const settings = getSettings();
+  const effectiveFrom = parsed.data.from || settings.from_email;
   try {
     const result = await sendMail({
       to: parsed.data.to,
-      subject: 'Prueba SMTP Mail API',
+      fromEmail: parsed.data.from || undefined,
+      subject: 'Prueba de correo',
       html: `
         <div style="font-family:Segoe UI,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;background:#0f1419;color:#e8eee9;border-radius:12px">
           <h1 style="margin:0 0 8px;font-size:22px;color:#9fefb0">Correo de prueba</h1>
           <p style="margin:0 0 16px;color:#a8b5ad;line-height:1.5">
-            Si recibes este mensaje, tu SMTP Mail API está configurada correctamente.
+            Si recibes este mensaje, tu servidor SMTP está configurado correctamente.
           </p>
           <p style="margin:0;font-size:13px;color:#7d8c84">
-            Remitente: <strong style="color:#e8eee9">${settings.from_email}</strong><br/>
+            Remitente: <strong style="color:#e8eee9">${effectiveFrom}</strong><br/>
             Dominio: <strong style="color:#e8eee9">${settings.domain}</strong>
           </p>
         </div>
       `,
-      text: `Correo de prueba. Remitente: ${settings.from_email}. Dominio: ${settings.domain}.`,
+      text: `Correo de prueba. Remitente: ${effectiveFrom}. Dominio: ${settings.domain}.`,
     });
     res.json({ ok: true, ...result });
   } catch (err) {
