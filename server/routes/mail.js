@@ -21,6 +21,9 @@ const sendSchema = z.object({
   html: z.string().optional(),
   text: z.string().optional(),
   replyTo: z.string().email().optional(),
+  from: z.string().email().optional(),
+  fromName: z.string().max(120).optional(),
+  domain: z.string().max(120).optional(),
 }).refine((data) => Boolean(data.html || data.text), {
   message: 'Debes enviar html o text',
 });
@@ -39,7 +42,10 @@ router.post('/send', sendLimiter, requireApiKey, async (req, res) => {
   }
 
   try {
-    const result = await sendMail(parsed.data);
+    const result = await sendMail({
+      ...parsed.data,
+      fromEmail: parsed.data.from || undefined,
+    });
     res.json(result);
   } catch (err) {
     res.status(err.status || 500).json({

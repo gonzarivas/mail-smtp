@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const nodemailer = require('nodemailer');
 const dns = require('dns').promises;
-const { getSettings, logMail } = require('../db');
+const { getSettings, findManagedDomain, decryptSecret, logMail } = require('../db');
 const { getMailConfigDir } = require('../config');
 
 const INTERNAL_HOSTS = new Set(['mail', 'smtp', 'localhost', '127.0.0.1']);
@@ -63,6 +63,7 @@ async function verifySmtp(config) {
     replyTo,
     fromEmail,
     fromName,
+    domain,
     inReplyTo,
     references,
     attachments,
@@ -74,15 +75,39 @@ async function verifySmtp(config) {
       throw Object.assign(new Error('SMTP no configurado'), { status: 400 });
     }
 
-    const effectiveSettings = authOverride
-      ? { ...settings, ...authOverride }
-      : settings;
+    let domainSettings = null;
+    const requestedDom = extractDomain(fromEmail || domain || '');
+    if (requestedDom) {
+      const managed = findManagedDomain(requestedDom);
+      if (managed) {
+        const decPass = managed.smtp_pass_enc ? decryptSecret(managed.smtp_pass_enc) : '';
+        domainSettings = {
+          domain: managed.domain,
+          from_email: managed.from_email,
+          from_name: managed.from_name,
+          smtp_host: managed.smtp_host || settings.smtp_host,
+          smtp_port: managed.smtp_port || settings.smtp_port,
+          smtp_secure: managed.smtp_secure ?? settings.smtp_secure,
+          smtp_user: managed.smtp_user || settings.smtp_user,
+          smtp_pass: decPass || settings.smtp_pass,
+        };
+      }
+    }
 
+    const effectiveSettings = {
+      ...settings,
+      ...(domainSettings || {}),
+      ...(authOverride || {}),
+    };
+
+    const senderAddr = (fromEmail || effectiveSettings.from_email || '').trim();
+    if (!senderAddr || !senderAddr.includes('@')) {
+      throw Object.assign(new Error('No hay dominio/remitente activo configurado. Agrega o selecciona un dominio primero.'), { status: 400 });
+    }
     const transport = buildTransport(effectiveSettings);
-    const senderAddr = (fromEmail || effectiveSettings.from_email).trim();
     const senderName = (fromName !== undefined && fromName !== null && fromName !== '')
       ? String(fromName).trim()
-      : (fromEmail ? senderAddr.split('@')[0] : (effectiveSettings.from_name || senderAddr));
+      : (fromEmail ? (domainSettings?.from_name || senderAddr.split('@')[0]) : (effectiveSettings.from_name || senderAddr));
     const from = `"${senderName.replace(/"/g, '')}" <${senderAddr}>`;
 
     try {

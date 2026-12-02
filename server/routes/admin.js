@@ -6,6 +6,7 @@ const {
   revokeApiKey,
   getSettings,
   saveSettings,
+  listManagedDomains,
   getCpanelConfig,
   saveCpanelConfig,
   clearCpanelConfig,
@@ -98,6 +99,13 @@ router.get('/overview', (req, res) => {
   const settings = getSettings();
   const keys = listApiKeys();
   const provider = inferProvider(settings);
+  const managedDomains = listManagedDomains().map((d) => ({
+    domain: d.domain,
+    active: Boolean(d.active),
+    fromEmail: d.from_email,
+    fromName: d.from_name,
+    provider: d.provider || provider,
+  }));
   res.json({
     admin: { email: req.admin.email },
     provider,
@@ -113,6 +121,7 @@ router.get('/overview', (req, res) => {
           domain: settings.domain,
         }
       : null,
+    domains: managedDomains,
     cpanel: publicCpanelStatus(),
     apiKeys: keys,
     publicUrl: resolvePublicUrl() || `${req.protocol}://${req.get('host')}`,
@@ -169,12 +178,16 @@ router.post('/api-keys/:id/revoke', (req, res) => {
   res.json({ ok: true });
 });
 
-router.get('/dns', async (_req, res) => {
+router.get('/dns', async (req, res) => {
   const settings = getSettings();
   if (!settings) {
     return res.status(400).json({ error: 'Sin configuración' });
   }
-  res.json(await buildAdminDnsBundle(settings));
+  const requestedDomain = req.query.domain ? extractDomain(String(req.query.domain)) : settings.domain;
+  if (!requestedDomain) {
+    return res.json({ empty: true, suggest: null, check: null });
+  }
+  res.json(await buildAdminDnsBundle({ ...settings, domain: requestedDomain }));
 });
 
 /* ============================================================================

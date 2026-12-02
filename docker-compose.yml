@@ -79,12 +79,15 @@ services:
         else
           echo "DKIM key already exists for $${MAIL_DOMAIN}"
         fi
-        # Permite que la API (usuario node uid 1000) lea el TXT público de DKIM y gestione cuentas/alias sin tocar claves privadas
+        # Permite que la API (usuario node uid 1000) gestione múltiples dominios, DKIM, cuentas y alias dinámicamente
+        mkdir -p /tmp/docker-mailserver/opendkim/keys
         touch /tmp/docker-mailserver/postfix-accounts.cf /tmp/docker-mailserver/postfix-virtual.cf
-        chgrp 1000 /tmp/docker-mailserver /tmp/docker-mailserver/postfix-accounts.cf /tmp/docker-mailserver/postfix-virtual.cf 2>/dev/null || true
-        chmod 775 /tmp/docker-mailserver 2>/dev/null || true
+        touch /tmp/docker-mailserver/opendkim/KeyTable /tmp/docker-mailserver/opendkim/SigningTable /tmp/docker-mailserver/opendkim/TrustedHosts
+        chgrp -R 1000 /tmp/docker-mailserver 2>/dev/null || true
+        chmod 775 /tmp/docker-mailserver /tmp/docker-mailserver/opendkim /tmp/docker-mailserver/opendkim/keys 2>/dev/null || true
+        chmod 775 "/tmp/docker-mailserver/opendkim/keys/$${MAIL_DOMAIN}" 2>/dev/null || true
         chmod 664 /tmp/docker-mailserver/postfix-accounts.cf /tmp/docker-mailserver/postfix-virtual.cf 2>/dev/null || true
-        chmod 755 /tmp/docker-mailserver/opendkim /tmp/docker-mailserver/opendkim/keys "/tmp/docker-mailserver/opendkim/keys/$${MAIL_DOMAIN}" 2>/dev/null || true
+        chmod 664 /tmp/docker-mailserver/opendkim/KeyTable /tmp/docker-mailserver/opendkim/SigningTable /tmp/docker-mailserver/opendkim/TrustedHosts 2>/dev/null || true
         chmod 644 "/tmp/docker-mailserver/opendkim/keys/$${MAIL_DOMAIN}"/*.txt 2>/dev/null || true
         echo "Mail init done"
 

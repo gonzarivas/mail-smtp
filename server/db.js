@@ -16,12 +16,13 @@ function defaultState() {
     settings: null,
     cpanel: null,
     imapConfig: null,
+    domains: [],
     mailboxes: [],
     aliases: [],
     inboxMessages: [],
     apiKeys: [],
     mailLogs: [],
-    sequences: { users: 1, apiKeys: 1, mailLogs: 1, mailboxes: 1, aliases: 1, inboxMessages: 1 },
+    sequences: { users: 1, apiKeys: 1, mailLogs: 1, domains: 1, mailboxes: 1, aliases: 1, inboxMessages: 1 },
   };
 }
 
@@ -112,18 +113,244 @@ function load() {
     setMeta('setup_complete', '1');
   }
 
+  function normDomain(val) {
+    if (!val) return '';
+    const s = String(val).trim().toLowerCase();
+    const d = s.includes('@') ? s.split('@').pop() : s;
+    return d.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  }
+
   function getSettings() {
     return state.settings;
   }
 
+  function syncDomainFromSettings(settingsObj) {
+    if (!settingsObj) return;
+    const dom = normDomain(settingsObj.domain || settingsObj.from_email);
+    if (!dom || !dom.includes('.')) return;
+    if (!Array.isArray(state.domains)) state.domains = [];
+    const now = new Date().toISOString();
+    const existing = state.domains.find((d) => d.domain === dom);
+    state.domains.forEach((d) => { d.active = false; });
+    if (existing) {
+      existing.provider = settingsObj.provider || existing.provider || 'coolify';
+      existing.from_email = settingsObj.from_email || existing.from_email || `noreply@${dom}`;
+      existing.from_name = settingsObj.from_name ?? existing.from_name ?? 'Dispatch';
+      existing.smtp_host = settingsObj.smtp_host || existing.smtp_host || 'mail';
+      existing.smtp_port = Number(settingsObj.smtp_port) || existing.smtp_port || 587;
+      existing.smtp_secure = Boolean(settingsObj.smtp_secure);
+      existing.smtp_user = settingsObj.smtp_user ?? existing.smtp_user ?? '';
+      if (settingsObj.smtp_pass) {
+        existing.smtp_pass_enc = encryptSecret(settingsObj.smtp_pass);
+      }
+      existing.active = true;
+      existing.updated_at = now;
+    } else {
+      state.domains.push({
+        id: state.sequences.domains++,
+        domain: dom,
+        provider: settingsObj.provider || (settingsObj.smtp_host === 'mail' ? 'coolify' : 'custom'),
+        from_email: settingsObj.from_email || `noreply@${dom}`,
+        from_name: settingsObj.from_name || 'Dispatch',
+        smtp_host: settingsObj.smtp_host || 'mail',
+        smtp_port: Number(settingsObj.smtp_port) || 587,
+        smtp_secure: Boolean(settingsObj.smtp_secure),
+        smtp_user: settingsObj.smtp_user || `noreply@${dom}`,
+        smtp_pass_enc: settingsObj.smtp_pass ? encryptSecret(settingsObj.smtp_pass) : null,
+        active: true,
+        created_at: now,
+        updated_at: now,
+      });
+    }
+  }
+
+  function ensureDomainsSeeded() {
+    if (!Array.isArray(state.domains)) state.domains = [];
+    if (state.domains.length === 0 && state.settings) {
+      const dom = normDomain(state.settings.domain || state.settings.from_email);
+      if (dom && dom.includes('.')) {
+        syncDomainFromSettings({ ...state.settings, domain: dom });
+        persist();
+      }
+    }
+    return state.domains;
+  }
+
   function saveSettings(data) {
+    const dom = normDomain(data.domain || data.from_email);
     state.settings = {
       id: 1,
       ...data,
+      domain: dom || data.domain || '',
       updated_at: new Date().toISOString(),
     };
+    if (dom) {
+      syncDomainFromSettings(state.settings);
+    }
     persist();
     return state.settings;
+  }
+
+  function listManagedDomains() {
+    ensureDomainsSeeded();
+    return [...state.domains].sort((a, b) => {
+      if (a.active && !b.active) return -1;
+      if (!a.active && b.active) return 1;
+      return a.domain.localeCompare(b.domain);
+    });
+  }
+
+  function findManagedDomain(domain) {
+    ensureDomainsSeeded();
+    const dom = normDomain(domain);
+    return state.domains.find((d) => d.domain === dom) || null;
+  }
+
+  function getActiveManagedDomain() {
+    ensureDomainsSeeded();
+    return state.domains.find((d) => d.active) || state.domains[0] || null;
+  }
+
+  function upsertManagedDomain({
+    domain,
+    provider,
+    fromEmail,
+    fromName,
+    smtpHost,
+    smtpPort,
+    smtpSecure,
+    smtpUser,
+    smtpPass,
+    active,
+  }) {
+    ensureDomainsSeeded();
+    const dom = normDomain(domain);
+    if (!dom || !dom.includes('.')) throw new Error('Dominio inválido');
+    const now = new Date().toISOString();
+    let row = state.domains.find((d) => d.domain === dom);
+    const shouldActivate = active !== undefined ? Boolean(active) : (state.domains.length === 0);
+
+    if (shouldActivate) {
+      state.domains.forEach((d) => { d.active = false; });
+    }
+
+    if (row) {
+      if (provider !== undefined) row.provider = provider;
+      if (fromEmail !== undefined) row.from_email = fromEmail;
+      if (fromName !== undefined) row.from_name = fromName;
+      if (smtpHost !== undefined) row.smtp_host = smtpHost;
+      if (smtpPort !== undefined) row.smtp_port = Number(smtpPort);
+      if (smtpSecure !== undefined) row.smtp_secure = Boolean(smtpSecure);
+      if (smtpUser !== undefined) row.smtp_user = smtpUser;
+      if (smtpPass) row.smtp_pass_enc = encryptSecret(smtpPass);
+      if (shouldActivate) row.active = true;
+      row.updated_at = now;
+    } else {
+      row = {
+        id: state.sequences.domains++,
+        domain: dom,
+        provider: provider || 'coolify',
+        from_email: fromEmail || `noreply@${dom}`,
+        from_name: fromName || 'Dispatch',
+        smtp_host: smtpHost || 'mail',
+        smtp_port: Number(smtpPort) || 587,
+        smtp_secure: Boolean(smtpSecure),
+        smtp_user: smtpUser || `noreply@${dom}`,
+        smtp_pass_enc: smtpPass ? encryptSecret(smtpPass) : null,
+        active: shouldActivate,
+        created_at: now,
+        updated_at: now,
+      };
+      state.domains.push(row);
+    }
+
+    if (row.active) {
+      const prev = state.settings || {};
+      state.settings = {
+        id: 1,
+        ...prev,
+        provider: row.provider || prev.provider || 'coolify',
+        domain: row.domain,
+        from_email: row.from_email,
+        from_name: row.from_name,
+        smtp_host: row.smtp_host || prev.smtp_host || 'mail',
+        smtp_port: Number(row.smtp_port || prev.smtp_port || 587),
+        smtp_secure: Boolean(row.smtp_secure),
+        smtp_user: row.smtp_user || prev.smtp_user || '',
+        smtp_pass: row.smtp_pass_enc ? decryptSecret(row.smtp_pass_enc) : (prev.smtp_pass || ''),
+        updated_at: now,
+      };
+    }
+
+    persist();
+    return row;
+  }
+
+  function setActiveManagedDomain(domain) {
+    ensureDomainsSeeded();
+    const dom = normDomain(domain);
+    const target = state.domains.find((d) => d.domain === dom);
+    if (!target) throw new Error(`El dominio ${dom} no está registrado`);
+    const now = new Date().toISOString();
+    state.domains.forEach((d) => { d.active = d.domain === dom; });
+    const prev = state.settings || {};
+    state.settings = {
+      id: 1,
+      ...prev,
+      provider: target.provider || prev.provider || 'coolify',
+      domain: target.domain,
+      from_email: target.from_email,
+      from_name: target.from_name,
+      smtp_host: target.smtp_host || prev.smtp_host || 'mail',
+      smtp_port: Number(target.smtp_port || prev.smtp_port || 587),
+      smtp_secure: Boolean(target.smtp_secure),
+      smtp_user: target.smtp_user || prev.smtp_user || '',
+      smtp_pass: target.smtp_pass_enc ? decryptSecret(target.smtp_pass_enc) : (prev.smtp_pass || ''),
+      updated_at: now,
+    };
+    persist();
+    return target;
+  }
+
+  function deleteManagedDomainRecord(domain) {
+    ensureDomainsSeeded();
+    const dom = normDomain(domain);
+    const wasActive = state.domains.some((d) => d.domain === dom && d.active);
+    state.domains = state.domains.filter((d) => d.domain !== dom);
+
+    if (wasActive) {
+      if (state.domains.length > 0) {
+        setActiveManagedDomain(state.domains[0].domain);
+        return { nextActive: state.domains[0].domain };
+      }
+      if (state.settings) {
+        state.settings = {
+          ...state.settings,
+          domain: '',
+          from_email: '',
+          smtp_user: state.settings.provider === 'coolify' ? '' : state.settings.smtp_user,
+          updated_at: new Date().toISOString(),
+        };
+      }
+    }
+    persist();
+    return { nextActive: state.domains.find((d) => d.active)?.domain || null };
+  }
+
+  function deleteInboxMessagesByDomain(domain) {
+    const dom = normDomain(domain);
+    if (!dom || !Array.isArray(state.inboxMessages)) return 0;
+    const suffix = `@${dom}`;
+    const before = state.inboxMessages.length;
+    state.inboxMessages = state.inboxMessages.filter((m) => {
+      const a = String(m.alias_email || '').toLowerCase();
+      const t = String(m.to_email || '').toLowerCase();
+      const mb = String(m.mailbox || '').toLowerCase();
+      return !a.endsWith(suffix) && !t.endsWith(suffix) && !mb.endsWith(suffix);
+    });
+    const removed = before - state.inboxMessages.length;
+    if (removed > 0) persist();
+    return removed;
   }
 
   function getCpanelConfig() {
@@ -491,6 +718,14 @@ function load() {
     markSetupComplete,
     getSettings,
     saveSettings,
+    ensureDomainsSeeded,
+    listManagedDomains,
+    findManagedDomain,
+    getActiveManagedDomain,
+    upsertManagedDomain,
+    setActiveManagedDomain,
+    deleteManagedDomainRecord,
+    deleteInboxMessagesByDomain,
     getCpanelConfig,
     saveCpanelConfig,
     clearCpanelConfig,

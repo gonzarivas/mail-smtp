@@ -6,6 +6,8 @@ const { execFileSync } = require('child_process');
 const {
   getSettings,
   saveSettings,
+  listManagedDomains,
+  findManagedDomain,
   getCpanelConfig,
   getImapConfig,
   decryptSecret,
@@ -61,14 +63,21 @@ function getSavedCpanelCreds() {
  * The collector mailbox is where masked aliases forward so the IMAP worker
  * can capture full original info, tag subject/body, and handle Reverse-Alias replies.
  */
-function getCollectorEmail() {
+function getCollectorEmail(domain = '') {
+  const dom = extractDomain(domain);
+  if (dom) {
+    const managed = findManagedDomain(dom);
+    if (managed?.smtp_user && String(managed.smtp_user).includes('@')) {
+      return String(managed.smtp_user).trim().toLowerCase();
+    }
+  }
   const imapCfg = getImapConfig();
   if (imapCfg?.user) return String(imapCfg.user).trim().toLowerCase();
   const settings = getSettings();
   if (settings?.smtp_user && settings.smtp_user.includes('@')) {
     return settings.smtp_user.trim().toLowerCase();
   }
-  if (settings?.from_email) return settings.from_email.trim().toLowerCase();
+  if (settings?.from_email && settings.from_email.includes('@')) return settings.from_email.trim().toLowerCase();
   return '';
 }
 
@@ -212,13 +221,37 @@ function removeDmsVirtual(aliasEmail) {
   fs.writeFileSync(virtualFile, next.length ? `${next.join('\n')}\n` : '', 'utf8');
 }
 
+function removeAllDmsVirtualForDomain(domain) {
+  const { virtualFile } = dmsPaths();
+  if (!fs.existsSync(virtualFile)) return 0;
+  const dom = extractDomain(domain);
+  if (!dom) return 0;
+  const suffix = `@${dom}`;
+  const lines = fs.readFileSync(virtualFile, 'utf8').split(/\r?\n/).filter((l) => l.trim().length > 0);
+  let removed = 0;
+  const next = lines.filter((line) => {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('#')) return true;
+    const parts = trimmed.split(/\s+/);
+    const src = (parts[0] || '').toLowerCase();
+    const dst = (parts[1] || '').toLowerCase();
+    if (src.endsWith(suffix) || dst.endsWith(suffix)) {
+      removed++;
+      return false;
+    }
+    return true;
+  });
+  fs.writeFileSync(virtualFile, next.length ? `${next.join('\n')}\n` : '', 'utf8');
+  return removed;
+}
+
 /**
  * Ensures reply@<domain> forwards to collectorEmail so Reverse-Alias replies
  * (reply+<token>@<domain>) are delivered to the collector mailbox.
  */
 async function ensureReplyAddressRouted(domain) {
   const dom = extractDomain(domain);
-  const collector = getCollectorEmail();
+  const collector = getCollectorEmail(dom);
   if (!dom || !collector) return;
   const replyAddr = `reply@${dom}`;
   if (replyAddr === collector) return;
@@ -252,6 +285,9 @@ async function getAvailableDomains() {
   const provider = getActiveProvider();
   const set = new Set();
 
+  if (settings?.domain) set.add(extractDomain(settings.domain));
+  listManagedDomains().forEach((d) => d.domain && set.add(d.domain));
+
   if (provider === 'cpanel') {
     const creds = getSavedCpanelCreds();
     if (creds) {
@@ -263,7 +299,6 @@ async function getAvailableDomains() {
       }
     }
   }
-  if (settings?.domain) set.add(extractDomain(settings.domain));
   listStoredMailboxes().forEach((m) => m.domain && set.add(m.domain));
   return [...set].filter(Boolean);
 }
@@ -460,10 +495,10 @@ async function removeMailbox({ email }) {
    MASKED EMAILS / ALIASES (COOLIFY + CPANEL)
    ============================================================================ */
 async function provisionAliasOnServer(aliasEmail, domain, { active = true } = {}) {
-  const collector = getCollectorEmail();
-  const provider = getActiveProvider();
   const normAlias = String(aliasEmail).trim().toLowerCase();
   const dom = extractDomain(domain || normAlias);
+  const collector = getCollectorEmail(dom);
+  const provider = getActiveProvider();
 
   if (provider === 'cpanel') {
     const creds = getSavedCpanelCreds();
@@ -843,10 +878,14 @@ async function checkInboundMxStatus(domain) {
 
 module.exports = {
   getActiveProvider,
+  getSavedCpanelCreds,
   getCollectorEmail,
   getAvailableDomains,
   checkInboundMxStatus,
+  canUseDmsFiles,
   generateDmsPasswordHash,
+  removeAllDmsVirtualForDomain,
+  ensureReplyAddressRouted,
   listAllMailboxes,
   createMailbox,
   updateMailboxPassword,

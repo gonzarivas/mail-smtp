@@ -55,6 +55,7 @@ const authRoutes = require('./routes/auth');
 const mailRoutes = require('./routes/mail');
 const adminRoutes = require('./routes/admin');
 const mailboxesRoutes = require('./routes/mailboxes');
+const domainsRoutes = require('./routes/domains');
 const { startInboxWorker } = require('./services/inbox');
 
 const app = express();
@@ -86,6 +87,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/mail', mailRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/mailboxes', mailboxesRoutes);
+app.use('/api/domains', domainsRoutes);
 
 const publicDir = path.join(__dirname, '..', 'public');
 app.use(express.static(publicDir));

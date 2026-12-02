@@ -3,6 +3,7 @@ const { simpleParser } = require('mailparser');
 const {
   isSetupComplete,
   getSettings,
+  listManagedDomains,
   getCpanelConfig,
   getImapConfig,
   saveImapConfig,
@@ -358,75 +359,119 @@ async function replyToInboxMessage(id, payload) {
 }
 
 /**
- * Connects to the collector mailbox via IMAP and processes any new unseen/higher-UID emails.
+ * Resolves all unique IMAP collector mailboxes across configured domains.
+ */
+function resolveAllImapCollectors() {
+  const map = new Map();
+  const cp = getCpanelConfig();
+  const primary = resolveImapSettings();
+  if (primary?.host && primary?.user && primary?.pass) {
+    map.set(primary.user.toLowerCase(), primary);
+  }
+  for (const dom of listManagedDomains()) {
+    const user = String(dom.smtp_user || '').trim();
+    const pass = dom.smtp_pass_enc ? decryptSecret(dom.smtp_pass_enc) : '';
+    const host = String(dom.smtp_host || '').trim();
+    if (!user || !user.includes('@') || !pass || !host) continue;
+    const key = user.toLowerCase();
+    if (map.has(key)) continue;
+    const isInternal = ['mail', 'smtp', 'localhost', '127.0.0.1'].includes(host.toLowerCase());
+    map.set(key, {
+      host,
+      port: isInternal ? 143 : 993,
+      secure: !isInternal,
+      user,
+      pass,
+      rejectUnauthorized: isInternal ? false : !Boolean(cp?.allow_self_signed),
+      enabled: true,
+    });
+  }
+  return [...map.values()];
+}
+
+/**
+ * Connects to all configured collector mailboxes via IMAP and processes new emails.
  */
 async function syncInboxNow() {
   if (syncInFlight) return { ok: true, skipped: true, processed: 0 };
-  const cfg = resolveImapSettings();
-  if (!cfg || !cfg.host || !cfg.user || !cfg.pass) {
+  const collectors = resolveAllImapCollectors();
+  if (!collectors.length) {
     return { ok: false, error: 'IMAP no configurado todavía' };
   }
 
   syncInFlight = true;
   let processed = 0;
-  let maxUid = getImapConfig()?.last_uid || 0;
-
-  const client = new ImapFlow({
-    host: cfg.host,
-    port: cfg.port,
-    secure: cfg.secure,
-    auth: { user: cfg.user, pass: cfg.pass },
-    tls: { rejectUnauthorized: cfg.rejectUnauthorized },
-    logger: false,
-    connectionTimeout: 12000,
-    greetingTimeout: 10000,
-    socketTimeout: 20000,
-  });
+  let lastError = null;
+  const imapCfg = getImapConfig() || {};
+  const uidMap = { ...(imapCfg.uid_map || {}) };
 
   try {
-    await client.connect();
-    const lock = await client.getMailboxLock('INBOX');
-    try {
-      const range = maxUid > 0 ? `${maxUid + 1}:*` : '1:*';
-      const uids = await client.search(maxUid > 0 ? { uid: range } : { all: true }, { uid: true });
-      const recentUids = (uids || []).filter((u) => u > maxUid).slice(-40);
+    for (const cfg of collectors) {
+      const key = cfg.user.toLowerCase();
+      let maxUid = uidMap[key] ?? (key === collectors[0].user.toLowerCase() ? (imapCfg.last_uid || 0) : 0);
 
-      for (const uid of recentUids) {
-        const msg = await client.fetchOne(uid, { source: true, uid: true }, { uid: true });
-        if (msg?.source) {
-          try {
-            await processIncomingMessage({
-              uid: msg.uid,
-              rawSource: msg.source,
-              collectorEmail: cfg.user.toLowerCase(),
-            });
-            processed++;
-          } catch (err) {
-            console.error(`Error procesando mensaje IMAP UID ${uid}:`, err.message);
+      const client = new ImapFlow({
+        host: cfg.host,
+        port: cfg.port,
+        secure: cfg.secure,
+        auth: { user: cfg.user, pass: cfg.pass },
+        tls: { rejectUnauthorized: cfg.rejectUnauthorized },
+        logger: false,
+        connectionTimeout: 12000,
+        greetingTimeout: 10000,
+        socketTimeout: 20000,
+      });
+
+      try {
+        await client.connect();
+        const lock = await client.getMailboxLock('INBOX');
+        try {
+          const range = maxUid > 0 ? `${maxUid + 1}:*` : '1:*';
+          const uids = await client.search(maxUid > 0 ? { uid: range } : { all: true }, { uid: true });
+          const recentUids = (uids || []).filter((u) => u > maxUid).slice(-40);
+
+          for (const uid of recentUids) {
+            const msg = await client.fetchOne(uid, { source: true, uid: true }, { uid: true });
+            if (msg?.source) {
+              try {
+                await processIncomingMessage({
+                  uid: msg.uid,
+                  rawSource: msg.source,
+                  collectorEmail: key,
+                });
+                processed++;
+              } catch (err) {
+                console.error(`Error procesando mensaje IMAP UID ${uid} (${key}):`, err.message);
+              }
+            }
+            if (uid > maxUid) maxUid = uid;
           }
+        } finally {
+          lock.release();
         }
-        if (uid > maxUid) maxUid = uid;
+        await client.logout().catch(() => {});
+        uidMap[key] = maxUid;
+      } catch (err) {
+        lastError = `${key}: ${err.message || 'Error al conectar por IMAP'}`;
+      } finally {
+        try { client.close(); } catch {}
       }
-    } finally {
-      lock.release();
     }
 
-    await client.logout().catch(() => {});
+    const primaryKey = collectors[0].user.toLowerCase();
     saveImapConfig({
-      last_uid: maxUid,
+      last_uid: uidMap[primaryKey] || 0,
+      uid_map: uidMap,
       last_sync_at: new Date().toISOString(),
-      last_error: null,
+      last_error: lastError,
     });
-    return { ok: true, processed, lastUid: maxUid };
-  } catch (err) {
-    saveImapConfig({
-      last_sync_at: new Date().toISOString(),
-      last_error: err.message || 'Error al conectar por IMAP',
-    });
-    return { ok: false, error: err.message || 'Error al conectar por IMAP' };
+
+    if (lastError && collectors.length === 1) {
+      return { ok: false, error: lastError };
+    }
+    return { ok: true, processed, lastUid: uidMap[primaryKey] || 0, collectors: collectors.length };
   } finally {
     syncInFlight = false;
-    try { client.close(); } catch {}
   }
 }
 
