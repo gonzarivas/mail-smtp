@@ -11,6 +11,7 @@ const {
   setActiveManagedDomain,
   deleteManagedDomainRecord,
   listStoredMailboxes,
+  upsertStoredMailbox,
   deleteStoredMailbox,
   listAliases,
   deleteAlias,
@@ -33,7 +34,10 @@ const {
 } = require('./mailboxes');
 const {
   listCpanelDomains,
+  createCpanelEmail,
+  changeCpanelEmailPassword,
   listCpanelForwarders,
+  addCpanelForwarder,
   deleteCpanelForwarder,
   getCpanelClientSettings,
   enableCpanelDkim,
@@ -446,8 +450,77 @@ async function removeDomainCascade(domain) {
 }
 
 /**
+ * Automatically creates (or syncs) a dedicated technical mailbox `sistema@<domain>` on cPanel
+ * so SMTP sending, IMAP inbox collection, and masked emails work zero-config without touching user mailboxes.
+ */
+async function ensureCpanelSystemMailbox({ domain, creds, existingEmails = [], activate = true }) {
+  const dom = normalizeDomainInput(domain);
+  const sysEmail = `sistema@${dom}`;
+  const pw = generateStrongPassword();
+
+  const alreadyExists = (existingEmails || []).some((e) => String(e.email || '').toLowerCase() === sysEmail);
+  if (alreadyExists) {
+    await changeCpanelEmailPassword({ ...creds, email: sysEmail, password: pw });
+  } else {
+    await createCpanelEmail({ ...creds, email: 'sistema', domain: dom, password: pw, quota: 250 });
+  }
+  upsertStoredMailbox({
+    email: sysEmail,
+    domain: dom,
+    user: 'sistema',
+    quota: 250,
+    provider: 'cpanel',
+    password: pw,
+  });
+
+  try {
+    await enableCpanelDkim({ ...creds, domain: dom });
+  } catch {}
+
+  let smtpHost = `mail.${dom}`;
+  let smtpPort = 465;
+  let smtpSecure = true;
+  try {
+    const cfg = await getCpanelClientSettings({ ...creds, email: sysEmail });
+    smtpHost = cfg.smtpHost || smtpHost;
+    smtpPort = cfg.smtpPort || smtpPort;
+    smtpSecure = cfg.smtpSecure;
+  } catch {}
+
+  const existingDom = findManagedDomain(dom);
+  const rec = upsertManagedDomain({
+    domain: dom,
+    provider: 'cpanel',
+    fromEmail: sysEmail,
+    fromName: existingDom?.from_name || dom,
+    smtpHost,
+    smtpPort,
+    smtpSecure,
+    smtpUser: sysEmail,
+    smtpPass: pw,
+    active: activate,
+  });
+
+  try {
+    const existingFwds = await listCpanelForwarders({ ...creds, domain: dom });
+    if (!existingFwds.some((f) => f.email === `reply@${dom}` && f.forwardTo === sysEmail)) {
+      await addCpanelForwarder({ ...creds, email: `reply@${dom}`, domain: dom, forwardTo: sysEmail });
+    }
+  } catch {}
+
+  return {
+    ok: true,
+    domain: rec.domain,
+    email: sysEmail,
+    smtpHost,
+    smtpPort,
+    smtpSecure,
+  };
+}
+
+/**
  * Syncs domains discovered from a connected cPanel account into managed domain environments
- * so the user can switch seamlessly between Coolify and cPanel domain workspaces.
+ * and automatically provisions the technical `sistema@<domain>` mailbox when no SMTP password is saved yet.
  */
 async function syncCpanelDomainsIntoEnvironments({ domains = [], emails = [], creds = null, activateFirstIfCpanel = true }) {
   const synced = [];
@@ -460,8 +533,32 @@ async function syncCpanelDomainsIntoEnvironments({ domains = [], emails = [], cr
     if (!dom || !DOMAIN_RE.test(dom)) continue;
 
     const existing = findManagedDomain(dom);
+    const shouldActivate =
+      !activated &&
+      activateFirstIfCpanel &&
+      inCpanelMode &&
+      (!currentActive || !domains.includes(currentActive.domain));
+
+    if (shouldActivate) activated = true;
+
+    // If this cPanel domain has no saved SMTP password yet, auto-provision `sistema@<domain>`!
+    if (creds && (!existing || !existing.smtp_pass_enc)) {
+      try {
+        await ensureCpanelSystemMailbox({
+          domain: dom,
+          creds,
+          existingEmails: emails,
+          activate: shouldActivate,
+        });
+        synced.push(dom);
+        continue;
+      } catch (err) {
+        console.warn(`Aviso aprovisionando sistema@${dom}:`, err.message);
+      }
+    }
+
     const matchingEmail = (emails || []).find((e) => e.domain === dom || String(e.email || '').endsWith(`@${dom}`));
-    const fromEmail = existing?.from_email || matchingEmail?.email || `noreply@${dom}`;
+    const fromEmail = existing?.from_email || matchingEmail?.email || `sistema@${dom}`;
 
     let smtpHost = existing?.smtp_host || `mail.${dom}`;
     let smtpPort = existing?.smtp_port || 465;
@@ -475,14 +572,6 @@ async function syncCpanelDomainsIntoEnvironments({ domains = [], emails = [], cr
         smtpSecure = cfg.smtpSecure;
       } catch {}
     }
-
-    const shouldActivate =
-      !activated &&
-      activateFirstIfCpanel &&
-      inCpanelMode &&
-      (!currentActive || !domains.includes(currentActive.domain));
-
-    if (shouldActivate) activated = true;
 
     const rec = upsertManagedDomain({
       domain: dom,
@@ -509,5 +598,6 @@ module.exports = {
   addDomain,
   switchActiveDomain,
   removeDomainCascade,
+  ensureCpanelSystemMailbox,
   syncCpanelDomainsIntoEnvironments,
 };

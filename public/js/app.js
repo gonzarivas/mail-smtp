@@ -16,7 +16,7 @@ const state = {
     useEnvPass: true,
     domain: '',
     fromLocalPart: 'noreply',
-    fromName: 'Dispatch',
+    fromName: 'Correo API',
     adminEmail: '',
     adminPassword: '',
     skipVerify: false,
@@ -285,7 +285,7 @@ function renderBrand(subtitle = 'SMTP Mail API') {
     <div class="brand">
       <div class="brand-mark" aria-hidden="true">${ICONS.send}</div>
       <div class="brand-text">
-        <strong>Dispatch</strong>
+        <strong>Correo API</strong>
         <span>${esc(subtitle)}</span>
       </div>
     </div>
@@ -1203,7 +1203,7 @@ function renderLogin() {
         <div class="auth-header">
           ${renderBrand('Portal de administración')}
           <h1>Iniciar sesión</h1>
-          <p>Accede con tu cuenta de administrador de Dispatch.</p>
+          <p>Accede con tu cuenta de administrador del panel de correo.</p>
         </div>
         <form id="login-form">
           <div class="field">
@@ -1222,7 +1222,7 @@ function renderLogin() {
           </button>
         </form>
       </div>
-      <div class="auth-footer">Dispatch · Servicio SMTP &amp; Mail API</div>
+      <div class="auth-footer">Correo API · Servicio SMTP y Buzones</div>
     </div>
   `;
 
@@ -2867,6 +2867,7 @@ function renderPortalSection(o, s) {
           </div>
         </div>
         <div class="actions">
+          <button type="button" class="btn btn-soft btn-sm" data-action="cp-auto-setup" title="Crea y configura sistema@${esc(activeDom || 'dominio')} automáticamente sin pedir contraseñas">${ICONS.server} Motor automático (sistema@)</button>
           <button type="button" class="btn btn-secondary btn-sm" data-action="cp-refresh">${ICONS.refresh} Actualizar</button>
           <button type="button" class="btn btn-danger btn-sm" data-action="cp-disconnect">Desconectar</button>
         </div>
@@ -2876,7 +2877,7 @@ function renderPortalSection(o, s) {
         <div class="card-header">
           <div>
             <h2>Crear nueva cuenta de correo en cPanel</h2>
-            <p>Crea un buzón real en tu hosting y, si quieres, actívalo al instante como emisor SMTP de Dispatch.</p>
+            <p>Crea un buzón real en tu hosting y, si quieres, actívalo al instante como motor SMTP/IMAP de este ambiente.</p>
           </div>
         </div>
         <div class="card-body">
@@ -2915,7 +2916,7 @@ function renderPortalSection(o, s) {
                 </div>
               </div>
               <div class="field">
-                <label for="cp-new-fromname">Nombre visible (si lo activas en Dispatch)</label>
+                <label for="cp-new-fromname">Nombre visible (si lo activas como motor SMTP)</label>
                 <input id="cp-new-fromname" name="fromName" type="text" value="${esc(s.fromName || '')}" placeholder="Mi Empresa" />
               </div>
             </div>
@@ -2923,8 +2924,8 @@ function renderPortalSection(o, s) {
             <div class="toggle-list mb-2">
               <label class="toggle-row" for="cp-use-smtp">
                 <span class="toggle-info">
-                  <strong>Activar inmediatamente como correo emisor (SMTP) de Dispatch</strong>
-                  <span>Obtiene automáticamente el host y puerto SSL de cPanel y guarda la configuración en Dispatch.</span>
+                  <strong>Activar inmediatamente como motor SMTP/IMAP de este ambiente</strong>
+                  <span>Obtiene automáticamente el host y puerto SSL de cPanel y guarda la conexión en el servidor.</span>
                 </span>
                 <span class="switch">
                   <input type="checkbox" id="cp-use-smtp" name="useAsSmtp" checked />
@@ -2941,8 +2942,8 @@ function renderPortalSection(o, s) {
       <div class="card">
         <div class="card-header">
           <div>
-            <h2>Buzones en cPanel (${cm.emails.length})</h2>
-            <p>Cambia contraseñas, elimina cuentas o elige cualquier buzón existente para enviar desde Dispatch.</p>
+            <h2>Buzones en cPanel (${filteredEmails.length})</h2>
+            <p>Cambia contraseñas, elimina cuentas o elige qué buzón usará el motor SMTP/IMAP para enviar y recibir.</p>
           </div>
           <div class="search-wrap">
             ${ICONS.search}
@@ -2976,7 +2977,7 @@ function renderPortalSection(o, s) {
                       <td>
                         <div class="copy-cell">
                           <strong class="mono-cell">${esc(m.email)}</strong>
-                          ${isActiveSender ? '<span class="badge badge-ok">Activo en Dispatch</span>' : ''}
+                          ${isActiveSender ? '<span class="badge badge-ok">Motor SMTP activo</span>' : ''}
                         </div>
                       </td>
                       <td>${esc(quotaText)}</td>
@@ -2987,7 +2988,7 @@ function renderPortalSection(o, s) {
                       </td>
                       <td style="text-align:right">
                         <div class="confirm-inline">
-                          ${!isActiveSender ? `<button type="button" class="btn btn-soft btn-sm" data-cp-row="use-smtp" data-email="${esc(m.email)}">Usar en Dispatch</button>` : ''}
+                          ${!isActiveSender ? `<button type="button" class="btn btn-soft btn-sm" data-cp-row="use-smtp" data-email="${esc(m.email)}">Usar como motor SMTP</button>` : ''}
                           <button type="button" class="btn btn-secondary btn-sm" data-cp-row="password" data-email="${esc(m.email)}">Cambiar clave</button>
                           <button type="button" class="btn btn-danger btn-sm" data-cp-row="delete" data-email="${esc(m.email)}">Eliminar</button>
                         </div>
@@ -3909,7 +3910,7 @@ function renderMailboxesHub(o, s) {
             <div class="toggle-list mb-2">
               <label class="toggle-row" for="mb-use-smtp">
                 <span class="toggle-info">
-                  <strong>Usar este buzón como emisor SMTP principal de Dispatch</strong>
+                  <strong>Usar este buzón como motor SMTP/IMAP principal</strong>
                   <span>Configura automáticamente este correo para los envíos de <code>/api/mail/send</code>.</span>
                 </span>
                 <span class="switch">
@@ -4580,6 +4581,24 @@ function bindDashboard() {
     }
   });
 
+  app.querySelector('[data-action="cp-auto-setup"]')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    setBtnLoading(btn, true, 'Configurando motor…');
+    try {
+      const dom = state.overview?.settings?.domain || '';
+      const res = await api('/api/admin/cpanel/mail/auto-setup', {
+        method: 'POST',
+        body: JSON.stringify({ domain: dom }),
+      });
+      await refreshOverview();
+      await loadCpanelMail();
+      toast(`Motor automático listo: ${res.email} (${res.smtpHost}:${res.smtpPort})`);
+    } catch (err) {
+      setBtnLoading(btn, false);
+      toast(err.message, 'error');
+    }
+  });
+
   app.querySelector('[data-action="cp-refresh"]')?.addEventListener('click', async (e) => {
     setBtnLoading(e.currentTarget, true, 'Cargando…');
     await loadCpanelMail();
@@ -4689,7 +4708,7 @@ function bindDashboard() {
         state.dnsBundle = null;
         await refreshOverview();
         loadDns({ silent: true });
-        toast(`${email} ahora es tu correo emisor en Dispatch`);
+        toast(`${email} ahora es el motor SMTP/IMAP activo`);
         renderDashboard();
       } catch (err) {
         setBtnLoading(submitBtn, false);
@@ -4713,7 +4732,7 @@ function bindDashboard() {
         });
         state.cpanelMail.rowAction = null;
         toast(res.syncedSmtp
-          ? 'Contraseña actualizada en cPanel y sincronizada con Dispatch'
+          ? 'Contraseña actualizada en cPanel y sincronizada con el motor SMTP'
           : `Contraseña actualizada para ${email}`);
         renderDashboard();
       } catch (err) {

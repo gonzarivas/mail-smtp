@@ -258,7 +258,10 @@ async function processIncomingMessage({ uid = null, rawSource, collectorEmail = 
           origText: text,
         }),
         replyTo: replyToAddr,
-        fromName: fromName ? `${fromName} vía ${matchedAlias.email}` : matchedAlias.email,
+        fromName: (() => {
+          const aliasTag = matchedAlias.label || matchedAlias.email.split('@')[0];
+          return fromName ? `${fromName} (${aliasTag})` : aliasTag;
+        })(),
         attachments: mailAttachments,
         headers: {
           'X-Dispatch-Relay': '1',
@@ -475,16 +478,111 @@ async function syncInboxNow() {
   }
 }
 
+let pendingResync = false;
+let fastSyncTimer = null;
+const idleWatchers = new Map();
+
+function triggerFastSync() {
+  clearTimeout(fastSyncTimer);
+  fastSyncTimer = setTimeout(() => {
+    if (syncInFlight) {
+      pendingResync = true;
+      return;
+    }
+    syncInboxNow()
+      .catch(() => {})
+      .finally(() => {
+        if (pendingResync) {
+          pendingResync = false;
+          triggerFastSync();
+        }
+      });
+  }, 350);
+  if (fastSyncTimer.unref) fastSyncTimer.unref();
+}
+
+async function startIdleWatcherForCollector(cfg) {
+  const key = cfg.user.toLowerCase();
+  if (idleWatchers.has(key)) return;
+
+  const entry = { key, client: null, closing: false };
+  idleWatchers.set(key, entry);
+
+  const client = new ImapFlow({
+    host: cfg.host,
+    port: cfg.port,
+    secure: cfg.secure,
+    auth: { user: cfg.user, pass: cfg.pass },
+    tls: { rejectUnauthorized: cfg.rejectUnauthorized },
+    logger: false,
+    connectionTimeout: 12000,
+    greetingTimeout: 10000,
+    socketTimeout: 0,
+  });
+  entry.client = client;
+
+  const cleanup = () => {
+    if (idleWatchers.get(key) === entry) {
+      idleWatchers.delete(key);
+    }
+    try { client.close(); } catch {}
+  };
+
+  client.on('error', () => cleanup());
+  client.on('close', () => cleanup());
+  client.on('exists', (ev) => {
+    if (!ev || ev.count > (ev.prevCount || 0)) {
+      triggerFastSync();
+    }
+  });
+
+  try {
+    await client.connect();
+    await client.mailboxOpen('INBOX');
+    // Immediately catch anything that arrived before IDLE opened
+    triggerFastSync();
+  } catch {
+    cleanup();
+  }
+}
+
+function syncIdleWatchers() {
+  if (!isSetupComplete()) return;
+  if (!listAliases().length && !getImapConfig()?.enabled) return;
+  const collectors = resolveAllImapCollectors();
+  const activeKeys = new Set(collectors.map((c) => c.user.toLowerCase()));
+
+  // Close watchers for deleted/removed domains
+  for (const [key, entry] of idleWatchers.entries()) {
+    if (!activeKeys.has(key)) {
+      idleWatchers.delete(key);
+      try { entry.client?.close(); } catch {}
+    }
+  }
+
+  for (const cfg of collectors) {
+    if (cfg.enabled !== false && !idleWatchers.has(cfg.user.toLowerCase())) {
+      startIdleWatcherForCollector(cfg).catch(() => {});
+    }
+  }
+}
+
 function startInboxWorker() {
   if (pollTimer) return;
-  const intervalMs = Math.max(10000, Number(process.env.INBOX_POLL_MS) || 25000);
+  const intervalMs = Math.max(10000, Number(process.env.INBOX_POLL_MS) || 15000);
+
+  // Start real-time IMAP IDLE watchers shortly after boot
+  const bootTimer = setTimeout(() => syncIdleWatchers(), 3000);
+  if (bootTimer.unref) bootTimer.unref();
+
+  // Keep IDLE watchers healthy + fallback poll for IMAP servers without IDLE
   pollTimer = setInterval(() => {
     if (!isSetupComplete()) return;
-    const cfg = resolveImapSettings();
-    if (!cfg || !cfg.enabled) return;
-    // Only auto-poll when user has aliases or explicitly enabled inbox polling
     if (!listAliases().length && !getImapConfig()?.enabled) return;
-    syncInboxNow().catch(() => {});
+    syncIdleWatchers();
+    if (idleWatchers.size === 0) {
+      syncInboxNow().catch(() => {});
+    }
   }, intervalMs);
   if (pollTimer.unref) pollTimer.unref();
 }
@@ -495,5 +593,6 @@ module.exports = {
   processIncomingMessage,
   replyToInboxMessage,
   syncInboxNow,
+  syncIdleWatchers,
   startInboxWorker,
 };

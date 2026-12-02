@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const nodemailer = require('nodemailer');
 const dns = require('dns').promises;
-const { getSettings, findManagedDomain, decryptSecret, logMail } = require('../db');
+const { getSettings, findManagedDomain, findStoredMailbox, decryptSecret, logMail } = require('../db');
 const { getMailConfigDir } = require('../config');
 
 const INTERNAL_HOSTS = new Set(['mail', 'smtp', 'localhost', '127.0.0.1']);
@@ -94,9 +94,21 @@ async function verifySmtp(config) {
       }
     }
 
+    let mailboxAuth = null;
+    if (fromEmail && !authOverride && (domainSettings?.provider || settings.provider) === 'cpanel') {
+      const storedMb = findStoredMailbox(fromEmail);
+      if (storedMb?.password_enc) {
+        const mbPass = decryptSecret(storedMb.password_enc);
+        if (mbPass) {
+          mailboxAuth = { smtp_user: storedMb.email, smtp_pass: mbPass };
+        }
+      }
+    }
+
     const effectiveSettings = {
       ...settings,
       ...(domainSettings || {}),
+      ...(mailboxAuth || {}),
       ...(authOverride || {}),
     };
 

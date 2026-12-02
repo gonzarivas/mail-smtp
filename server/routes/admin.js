@@ -19,7 +19,7 @@ const {
   checkDns,
   extractDomain,
 } = require('../services/mail');
-const { syncCpanelDomainsIntoEnvironments } = require('../services/domains');
+const { syncCpanelDomainsIntoEnvironments, ensureCpanelSystemMailbox } = require('../services/domains');
 const {
   normalizeCpanelUrl,
   testCpanelConnection,
@@ -408,6 +408,29 @@ router.post('/cpanel/mail/use-smtp', async (req, res) => {
       smtpPort: next.smtp_port,
       smtpSecure: Boolean(next.smtp_secure),
     });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post('/cpanel/mail/auto-setup', async (req, res) => {
+  try {
+    const creds = resolveCpanelCreds();
+    const [domains, emails] = await Promise.all([
+      listCpanelDomains(creds),
+      listCpanelEmails(creds),
+    ]);
+    const requested = extractDomain(req.body?.domain || getSettings()?.domain || domains[0] || '');
+    if (!requested) {
+      return res.status(400).json({ error: 'No se encontró ningún dominio disponible en cPanel' });
+    }
+    const result = await ensureCpanelSystemMailbox({
+      domain: requested,
+      creds,
+      existingEmails: emails,
+      activate: true,
+    });
+    res.json(result);
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
