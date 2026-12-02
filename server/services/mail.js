@@ -2,13 +2,66 @@ const fs = require('fs');
 const path = require('path');
 const nodemailer = require('nodemailer');
 const dns = require('dns').promises;
-const { getSettings, findManagedDomain, findStoredMailbox, decryptSecret, logMail } = require('../db');
+const { getSettings, getCpanelConfig, findManagedDomain, findStoredMailbox, decryptSecret, logMail } = require('../db');
 const { getMailConfigDir } = require('../config');
 
 const INTERNAL_HOSTS = new Set(['mail', 'smtp', 'localhost', '127.0.0.1']);
 
 let cachedPublicIp = { value: null, fetchedAt: 0 };
 const PUBLIC_IP_TTL_MS = 10 * 60 * 1000;
+
+const cpanelSenderCache = new Map();
+const CPANEL_SENDER_CACHE_TTL_MS = 30 * 1000;
+
+async function verifyCpanelSenderExists(senderAddr) {
+  const cp = getCpanelConfig();
+  if (!cp || !cp.url || !cp.user || !cp.token) return;
+
+  const norm = String(senderAddr || '').trim().toLowerCase();
+  const dom = extractDomain(norm);
+  if (!norm || !dom) return;
+
+  const cacheKey = `${cp.url}|${dom}`;
+  const cached = cpanelSenderCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAt < CPANEL_SENDER_CACHE_TTL_MS && cached.emails.has(norm)) {
+    return;
+  }
+
+  const { listCpanelEmails, listCpanelForwarders } = require('./cpanel');
+  const creds = {
+    cpanelUrl: cp.url,
+    cpanelUser: cp.user,
+    cpanelToken: cp.token,
+    allowSelfSigned: Boolean(cp.allow_self_signed),
+  };
+
+  let mailboxes = [];
+  let forwarders = [];
+  try {
+    [mailboxes, forwarders] = await Promise.all([
+      listCpanelEmails(creds),
+      listCpanelForwarders({ ...creds, domain: dom }).catch(() => []),
+    ]);
+  } catch (err) {
+    throw Object.assign(
+      new Error(`No se pudo verificar si "${norm}" existe en cPanel: ${err.message}`),
+      { status: 502 }
+    );
+  }
+
+  const validSet = new Set([
+    ...mailboxes.map((m) => String(m.email || '').toLowerCase()),
+    ...forwarders.map((f) => String(f.email || '').toLowerCase()),
+  ]);
+  cpanelSenderCache.set(cacheKey, { emails: validSet, fetchedAt: Date.now() });
+
+  if (!validSet.has(norm)) {
+    throw Object.assign(
+      new Error(`El correo remitente "${norm}" no existe en cPanel (ni como buzón real ni como máscara/reenviador). Créalo primero antes de enviar.`),
+      { status: 400, code: 'SENDER_NOT_FOUND' }
+    );
+  }
+}
 
 function isInternalSmtpHost(host) {
   return INTERNAL_HOSTS.has(String(host || '').trim().toLowerCase());
@@ -116,6 +169,12 @@ async function verifySmtp(config) {
     if (!senderAddr || !senderAddr.includes('@')) {
       throw Object.assign(new Error('No hay dominio/remitente activo configurado. Agrega o selecciona un dominio primero.'), { status: 400 });
     }
+
+    const effectiveProvider = domainSettings?.provider || effectiveSettings.provider || settings.provider;
+    if (effectiveProvider === 'cpanel') {
+      await verifyCpanelSenderExists(senderAddr);
+    }
+
     const transport = buildTransport(effectiveSettings);
     const senderName = (fromName !== undefined && fromName !== null && fromName !== '')
       ? String(fromName).trim()
