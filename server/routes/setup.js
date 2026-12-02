@@ -404,7 +404,7 @@ router.post('/complete', async (req, res) => {
 
     const finalSettings = getSettings();
     const apiKey = generateApiKey();
-    createApiKey('Clave principal', apiKey.hash, apiKey.prefix);
+    createApiKey('Clave principal', apiKey.hash, apiKey.prefix, apiKey.raw);
     markSetupComplete();
 
     const token = signAdminToken(user);
@@ -424,7 +424,7 @@ router.post('/complete', async (req, res) => {
       admin: { id: user.id, email: user.email },
       token,
       apiKey: apiKey.raw,
-      warning: 'Guarda la API key ahora: solo se muestra una vez.',
+      warning: 'Guarda la API key. También podrás verla o copiarla después desde Claves de API.',
     });
   }
 
@@ -485,7 +485,7 @@ router.post('/complete', async (req, res) => {
   });
 
   const apiKey = generateApiKey();
-  createApiKey('Clave principal', apiKey.hash, apiKey.prefix);
+  createApiKey('Clave principal', apiKey.hash, apiKey.prefix, apiKey.raw);
   markSetupComplete();
 
   const token = signAdminToken(user);
@@ -507,7 +507,7 @@ router.post('/complete', async (req, res) => {
     apiKey: apiKey.raw,
     dns: dnsSuggest,
     warning:
-      'Guarda la API key ahora: solo se muestra una vez. Úsala en el header X-API-Key.',
+      'Guarda la API key. También podrás verla o copiarla después desde Claves de API.',
   });
 });
 

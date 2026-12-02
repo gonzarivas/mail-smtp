@@ -3975,6 +3975,41 @@ table.data-table tbody tr:last-child td {
   }
 }
 
+/* API Key inline reveal & actions */
+.key-actions-inline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+.key-actions-inline .ico {
+  width: 14px;
+  height: 14px;
+}
+.key-revealed-code {
+  display: inline-block;
+  max-width: 320px;
+  word-break: break-all;
+  white-space: normal;
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  border: 1px solid rgba(37, 99, 235, 0.22);
+  padding: 0.28rem 0.52rem;
+  border-radius: 6px;
+  font-size: 0.76rem;
+  line-height: 1.4;
+  user-select: all;
+}
+.key-legacy-hint {
+  font-size: 0.74rem;
+  color: var(--muted-light);
+  padding: 0.2rem 0.45rem;
+  border-radius: 6px;
+  background: var(--surface-muted);
+  cursor: help;
+}
+
 /* Spacing utilities */
 .mt-1 { margin-top: 0.5rem; }
 .mt-2 { margin-top: 1rem; }

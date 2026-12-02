@@ -3,6 +3,7 @@ const { z } = require('zod');
 const {
   listApiKeys,
   createApiKey,
+  revealApiKey,
   revokeApiKey,
   getSettings,
   saveSettings,
@@ -212,12 +213,26 @@ router.post('/api-keys', (req, res) => {
   }
 
   const generated = generateApiKey();
-  const row = createApiKey(parsed.data.name, generated.hash, generated.prefix);
+  const row = createApiKey(parsed.data.name, generated.hash, generated.prefix, generated.raw);
   res.json({
     apiKey: generated.raw,
     record: row,
-    warning: 'Guarda la clave ahora; no se volverá a mostrar completa.',
+    warning: 'Guarda tu clave en un lugar seguro. También puedes volver a verla o copiarla desde Claves de API.',
   });
+});
+
+router.post('/api-keys/:id/reveal', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) {
+    return res.status(400).json({ error: 'ID inválido' });
+  }
+  const apiKey = revealApiKey(id);
+  if (!apiKey) {
+    return res.status(404).json({
+      error: 'Esta clave no se puede revelar porque fue creada antes de esta función o está revocada. Crea una nueva clave.',
+    });
+  }
+  res.json({ ok: true, id, apiKey });
 });
 
 router.post('/api-keys/:id/revoke', (req, res) => {

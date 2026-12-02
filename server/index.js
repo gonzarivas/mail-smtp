@@ -37,7 +37,7 @@ async function runAutoBootstrap() {
     }
     saveSettings({ provider: 'coolify', ...envSmtp });
     const apiKey = generateApiKey();
-    createApiKey('Clave inicial (auto-bootstrap)', apiKey.hash, apiKey.prefix);
+    createApiKey('Clave inicial (auto-bootstrap)', apiKey.hash, apiKey.prefix, apiKey.raw);
     markSetupComplete();
 
     console.log('────────────────────────────────────────────────────────');

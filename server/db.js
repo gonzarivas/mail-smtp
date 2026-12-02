@@ -639,11 +639,13 @@ function load() {
     return { id: u.id, email: u.email, created_at: u.created_at };
   }
 
-  function createApiKey(name, keyHash, keyPrefix) {
+  function createApiKey(name, keyHash, keyPrefix, rawKey = '') {
+    const keyEnc = rawKey ? encryptSecret(rawKey) : null;
     const row = {
       id: state.sequences.apiKeys++,
       name,
       key_hash: keyHash,
+      key_enc: keyEnc,
       key_prefix: keyPrefix,
       created_at: new Date().toISOString(),
       last_used_at: null,
@@ -658,13 +660,23 @@ function load() {
       created_at: row.created_at,
       last_used_at: row.last_used_at,
       revoked: row.revoked,
+      can_reveal: Boolean(row.key_enc),
     };
   }
 
   function listApiKeys() {
     return [...state.apiKeys]
       .sort((a, b) => b.id - a.id)
-      .map(({ key_hash, ...rest }) => rest);
+      .map(({ key_hash, key_enc, ...rest }) => ({
+        ...rest,
+        can_reveal: Boolean(key_enc) && !rest.revoked,
+      }));
+  }
+
+  function revealApiKey(id) {
+    const row = state.apiKeys.find((k) => k.id === id);
+    if (!row || row.revoked || !row.key_enc) return null;
+    return decryptSecret(row.key_enc) || null;
   }
 
   function findApiKeyByHash(keyHash) {
@@ -753,6 +765,7 @@ function load() {
     getAdminUser,
     createApiKey,
     listApiKeys,
+    revealApiKey,
     findApiKeyByHash,
     touchApiKey,
     revokeApiKey,

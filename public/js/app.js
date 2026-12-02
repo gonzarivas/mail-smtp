@@ -53,6 +53,7 @@ const state = {
   logsQuery: '',
   testResult: null,
   confirmRevokeId: null,
+  revealedKeys: {},
   keyNameDraft: '',
   settingsMode: null, // coolify | cpanel | custom
   settingsVerify: null,
@@ -2887,8 +2888,8 @@ function renderPortalSection(o, s) {
             <div class="callout amber mb-2">
               <div class="callout-ico">${ICONS.key}</div>
               <div class="callout-body">
-                <h3>Última clave generada · Guárdala en un lugar seguro</h3>
-                <p>No podrás volver a verla completa cuando cierres este aviso o recargues desde otro dispositivo.</p>
+                <h3>Última clave generada · Lista para usar</h3>
+                <p>Puedes copiarla ahora o volver a verla y copiarla en cualquier momento desde la tabla de claves registradas.</p>
               </div>
               <button type="button" class="icon-btn" data-action="dismiss-key" title="Ocultar aviso">${ICONS.x}</button>
             </div>
@@ -2918,7 +2919,7 @@ function renderPortalSection(o, s) {
               <thead>
                 <tr>
                   <th>Nombre</th>
-                  <th>Prefijo</th>
+                  <th>Clave / Prefijo</th>
                   <th>Estado</th>
                   <th>Creada</th>
                   <th>Último uso</th>
@@ -2926,10 +2927,16 @@ function renderPortalSection(o, s) {
                 </tr>
               </thead>
               <tbody>
-                ${keys.map((k) => `
+                ${keys.map((k) => {
+                  const revealed = state.revealedKeys[k.id] || '';
+                  return `
                   <tr>
                     <td><strong style="color:var(--ink)">${esc(k.name)}</strong></td>
-                    <td><code>${esc(k.key_prefix)}…</code></td>
+                    <td>
+                      ${revealed
+                        ? `<code class="key-revealed-code">${esc(revealed)}</code>`
+                        : `<code>${esc(k.key_prefix)}…</code>`}
+                    </td>
                     <td>
                       ${k.revoked
                         ? '<span class="badge badge-bad"><span class="badge-dot"></span>Revocada</span>'
@@ -2945,10 +2952,20 @@ function renderPortalSection(o, s) {
                                <button type="button" class="btn btn-danger-solid btn-sm" data-confirm-revoke="${k.id}">Confirmar</button>
                                <button type="button" class="btn btn-secondary btn-sm" data-cancel-revoke>Cancelar</button>
                              </div>`
-                          : `<button type="button" class="btn btn-danger btn-sm" data-ask-revoke="${k.id}">Revocar</button>`}
+                          : `<div class="key-actions-inline">
+                               ${k.can_reveal
+                                 ? (revealed
+                                     ? `<button type="button" class="btn btn-secondary btn-sm" data-hide-key="${k.id}" title="Ocultar clave">${ICONS.eyeOff} Ocultar</button>
+                                        <button type="button" class="btn btn-secondary btn-sm" data-copy-revealed="${k.id}" title="Copiar clave completa">${ICONS.copy} Copiar</button>`
+                                     : `<button type="button" class="btn btn-secondary btn-sm" data-reveal-key="${k.id}" title="Mostrar clave completa">${ICONS.eye} Ver</button>
+                                        <button type="button" class="btn btn-secondary btn-sm" data-copy-key-id="${k.id}" title="Copiar clave completa">${ICONS.copy} Copiar</button>`)
+                                 : `<span class="key-legacy-hint" title="Esta clave se creó antes de activar la recuperación cifrada. Crea una nueva clave si la perdiste.">Anterior</span>`}
+                               <button type="button" class="btn btn-danger btn-sm" data-ask-revoke="${k.id}">Revocar</button>
+                             </div>`}
                     </td>
                   </tr>
-                `).join('')}
+                `;
+                }).join('')}
               </tbody>
             </table>
           </div>
@@ -4765,6 +4782,59 @@ function bindDashboard() {
     }
   });
 
+  // Reveal / Hide / Copy existing API keys
+  app.querySelectorAll('[data-reveal-key]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = Number(btn.dataset.revealKey);
+      setBtnLoading(btn, true, 'Mostrando…');
+      try {
+        const data = await api(`/api/admin/api-keys/${id}/reveal`, {
+          method: 'POST',
+          body: '{}',
+        });
+        state.revealedKeys[id] = data.apiKey;
+        renderDashboard();
+      } catch (err) {
+        setBtnLoading(btn, false);
+        toast(err.message, 'error');
+      }
+    });
+  });
+
+  app.querySelectorAll('[data-hide-key]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = Number(btn.dataset.hideKey);
+      delete state.revealedKeys[id];
+      renderDashboard();
+    });
+  });
+
+  app.querySelectorAll('[data-copy-revealed]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = Number(btn.dataset.copyRevealed);
+      const val = state.revealedKeys[id];
+      if (val) copyText(val, 'API key copiada al portapapeles');
+    });
+  });
+
+  app.querySelectorAll('[data-copy-key-id]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = Number(btn.dataset.copyKeyId);
+      setBtnLoading(btn, true, 'Copiando…');
+      try {
+        const data = await api(`/api/admin/api-keys/${id}/reveal`, {
+          method: 'POST',
+          body: '{}',
+        });
+        setBtnLoading(btn, false);
+        copyText(data.apiKey, 'API key copiada al portapapeles');
+      } catch (err) {
+        setBtnLoading(btn, false);
+        toast(err.message, 'error');
+      }
+    });
+  });
+
   // Inline Revoke Confirmation
   app.querySelectorAll('[data-ask-revoke]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -4789,6 +4859,7 @@ function bindDashboard() {
           method: 'POST',
           body: '{}',
         });
+        delete state.revealedKeys[Number(id)];
         state.confirmRevokeId = null;
         await refreshOverview();
         toast('Clave revocada correctamente');
