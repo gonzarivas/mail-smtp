@@ -69,8 +69,15 @@ const state = {
     domains: [],
     emails: [],
     query: '',
-    rowAction: null, // { type: 'use-smtp' | 'password' | 'delete', email }
+    rowAction: null, // { type: 'use-smtp' | 'password' | 'delete' | 'smtp-guide', email }
     dkimResult: null,
+    smtpGuide: {
+      email: '',
+      loading: false,
+      data: null,
+      lang: 'env', // env | node | laravel | python | php | client
+      showPassword: false,
+    },
   },
   hub: {
     subTab: 'aliases', // aliases | inbox | accounts | backup
@@ -3101,13 +3108,21 @@ function renderPortalSection(o, s) {
     }
 
     const activeDom = s.domain || '';
+    const activeFrom = (s.fromEmail || '').toLowerCase();
     const domains = cm.domains.length ? cm.domains : (activeDom ? [activeDom] : []);
     const scopeToActive = Boolean(activeDom && domains.includes(activeDom));
     const q = cm.query.trim().toLowerCase();
-    const filteredEmails = (cm.emails || []).filter((e) => {
-      if (scopeToActive && e.domain !== activeDom && !String(e.email || '').endsWith(`@${activeDom}`)) return false;
-      return !q || e.email.includes(q) || e.domain.includes(q);
-    });
+    const filteredEmails = (cm.emails || [])
+      .filter((e) => {
+        if (scopeToActive && e.domain !== activeDom && !String(e.email || '').endsWith(`@${activeDom}`)) return false;
+        return !q || e.email.includes(q) || e.domain.includes(q);
+      })
+      .sort((a, b) => {
+        const aActive = activeFrom && a.email === activeFrom ? 0 : 1;
+        const bActive = activeFrom && b.email === activeFrom ? 0 : 1;
+        if (aActive !== bActive) return aActive - bActive;
+        return a.email.localeCompare(b.email);
+      });
 
     return `
       <div class="cpanel-conn-bar">
@@ -3119,6 +3134,7 @@ function renderPortalSection(o, s) {
           </div>
         </div>
         <div class="actions">
+          <button type="button" class="btn btn-secondary btn-sm" data-action="cp-open-smtp-guide" title="Ver datos y ejemplos para conectar directamente al SMTP de cPanel sin usar la API">${ICONS.code} Guía SMTP directo</button>
           <button type="button" class="btn btn-soft btn-sm" data-action="cp-auto-setup" title="Crea y configura sistema@${esc(activeDom || 'dominio')} automáticamente sin pedir contraseñas">${ICONS.server} Motor automático (sistema@)</button>
           <button type="button" class="btn btn-secondary btn-sm" data-action="cp-refresh">${ICONS.refresh} Actualizar</button>
           <button type="button" class="btn btn-danger btn-sm" data-action="cp-disconnect">Desconectar</button>
@@ -3191,11 +3207,11 @@ function renderPortalSection(o, s) {
         </div>
       </div>
 
-      <div class="card">
+      <div class="card" id="cp-mailboxes-card">
         <div class="card-header">
           <div>
             <h2>Buzones en cPanel (${filteredEmails.length})</h2>
-            <p>Cambia contraseñas, elimina cuentas o elige qué buzón usará el motor SMTP/IMAP para enviar y recibir.</p>
+            <p>El motor SMTP activo aparece siempre primero. Usa <strong>Config SMTP</strong> en cualquier cuenta para conectarla directo sin usar la API.</p>
           </div>
           <div class="search-wrap">
             ${ICONS.search}
@@ -3221,11 +3237,11 @@ function renderPortalSection(o, s) {
               </thead>
               <tbody>
                 ${filteredEmails.map((m) => {
-                  const isActiveSender = s.fromEmail && s.fromEmail.toLowerCase() === m.email;
+                  const isActiveSender = activeFrom && activeFrom === m.email;
                   const quotaText = m.unlimited ? `${m.diskUsedMb} MB / Ilimitada` : `${m.diskUsedMb} MB / ${m.diskQuotaMb} MB`;
                   const isRowOpen = cm.rowAction && cm.rowAction.email === m.email;
                   return `
-                    <tr>
+                    <tr class="${isActiveSender ? 'row-active-smtp' : ''}">
                       <td>
                         <div class="copy-cell">
                           <strong class="mono-cell">${esc(m.email)}</strong>
@@ -3240,6 +3256,7 @@ function renderPortalSection(o, s) {
                       </td>
                       <td style="text-align:right">
                         <div class="confirm-inline">
+                          <button type="button" class="btn btn-secondary btn-sm" data-cp-row="smtp-guide" data-email="${esc(m.email)}" title="Ver host, puertos y código para usar este SMTP directamente sin la API">${ICONS.code} Config SMTP</button>
                           ${!isActiveSender ? `<button type="button" class="btn btn-soft btn-sm" data-cp-row="use-smtp" data-email="${esc(m.email)}">Usar como motor SMTP</button>` : ''}
                           <button type="button" class="btn btn-secondary btn-sm" data-cp-row="password" data-email="${esc(m.email)}">Cambiar clave</button>
                           <button type="button" class="btn btn-danger btn-sm" data-cp-row="delete" data-email="${esc(m.email)}">Eliminar</button>
@@ -3249,7 +3266,7 @@ function renderPortalSection(o, s) {
                     ${isRowOpen ? `
                       <tr class="row-action-panel">
                         <td colspan="4">
-                          ${cm.rowAction.type === 'use-smtp' ? `
+                          ${cm.rowAction.type === 'smtp-guide' ? renderDirectSmtpPanel(m.email, cm) : cm.rowAction.type === 'use-smtp' ? `
                             <form class="inline-row-form" data-cp-form="use-smtp" data-email="${esc(m.email)}">
                               <strong style="font-size:.8rem">Conectar <code>${esc(m.email)}</code> como SMTP:</strong>
                               <input name="password" type="password" required placeholder="Contraseña del buzón en cPanel" autocomplete="new-password" />
@@ -4977,12 +4994,40 @@ function bindDashboard() {
     toast('Buzones actualizados');
   });
 
+  app.querySelector('[data-action="cp-open-smtp-guide"]')?.addEventListener('click', async () => {
+    const activeFrom = (state.overview?.settings?.fromEmail || '').toLowerCase();
+    const activeDom = state.overview?.settings?.domain || '';
+    const emails = state.cpanelMail.emails || [];
+    const target =
+      emails.find((e) => e.email === activeFrom)?.email ||
+      emails.find((e) => e.domain === activeDom)?.email ||
+      emails[0]?.email ||
+      activeFrom;
+    if (!target) {
+      toast('Primero crea o carga una cuenta de correo en cPanel', 'error');
+      return;
+    }
+    state.cpanelMail.rowAction = { type: 'smtp-guide', email: target };
+    renderDashboard();
+    document.getElementById('cp-mailboxes-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    await loadCpanelSmtpGuide(target, false);
+  });
+
   app.querySelector('[data-action="cp-disconnect"]')?.addEventListener('click', async (e) => {
     setBtnLoading(e.currentTarget, true, 'Desconectando…');
     try {
       const res = await api('/api/admin/cpanel/disconnect', { method: 'POST', body: '{}' });
       state.overview.cpanel = res.cpanel;
-      state.cpanelMail = { loading: false, loaded: false, domains: [], emails: [], query: '', rowAction: null, dkimResult: null };
+      state.cpanelMail = {
+        loading: false,
+        loaded: false,
+        domains: [],
+        emails: [],
+        query: '',
+        rowAction: null,
+        dkimResult: null,
+        smtpGuide: { email: '', loading: false, data: null, lang: 'env', showPassword: false },
+      };
       toast('Conexión cPanel eliminada');
       renderDashboard();
     } catch (err) {
@@ -5045,15 +5090,92 @@ function bindDashboard() {
   });
 
   app.querySelectorAll('[data-cp-row]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const type = btn.dataset.cpRow;
       const email = btn.dataset.email;
       if (state.cpanelMail.rowAction?.email === email && state.cpanelMail.rowAction?.type === type) {
         state.cpanelMail.rowAction = null;
-      } else {
-        state.cpanelMail.rowAction = { type, email };
+        renderDashboard();
+        return;
       }
+      state.cpanelMail.rowAction = { type, email };
       renderDashboard();
+      if (type === 'smtp-guide') {
+        await loadCpanelSmtpGuide(email, false);
+      }
+    });
+  });
+
+  app.querySelectorAll('[data-smtp-guide-lang]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.cpanelMail.smtpGuide.lang = btn.dataset.smtpGuideLang;
+      renderDashboard();
+    });
+  });
+
+  app.querySelectorAll('[data-smtp-guide-val]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const val = btn.dataset.smtpGuideVal || '';
+      const label = btn.dataset.smtpGuideLabel || 'Valor';
+      if (val) copyText(val, `${label} copiado`);
+    });
+  });
+
+  app.querySelectorAll('[data-smtp-guide-copy]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sg = state.cpanelMail.smtpGuide;
+      if (!sg?.data) return;
+      const code = buildDirectSmtpSnippet(sg.data, sg.lang, sg.showPassword);
+      copyText(code, 'Configuración copiada al portapapeles');
+    });
+  });
+
+  app.querySelectorAll('[data-smtp-guide-reveal-pw]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const email = btn.dataset.smtpGuideRevealPw;
+      const sg = state.cpanelMail.smtpGuide;
+      if (sg.showPassword) {
+        sg.showPassword = false;
+        renderDashboard();
+        return;
+      }
+      if (sg.data?.password && sg.email === email) {
+        sg.showPassword = true;
+        renderDashboard();
+        return;
+      }
+      setBtnLoading(btn, true, 'Mostrando…');
+      await loadCpanelSmtpGuide(email, true);
+    });
+  });
+
+  app.querySelectorAll('[data-smtp-guide-copy-pw]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const email = btn.dataset.smtpGuideCopyPw;
+      const sg = state.cpanelMail.smtpGuide;
+      if (sg.data?.password && sg.email === email) {
+        copyText(sg.data.password, 'Contraseña SMTP copiada');
+        return;
+      }
+      setBtnLoading(btn, true, 'Copiando…');
+      try {
+        const res = await api('/api/admin/cpanel/mail/smtp-guide', {
+          method: 'POST',
+          body: JSON.stringify({ email, revealPassword: true }),
+        });
+        setBtnLoading(btn, false);
+        if (res.password) {
+          if (state.cpanelMail.smtpGuide.email === email && state.cpanelMail.smtpGuide.data) {
+            state.cpanelMail.smtpGuide.data.password = res.password;
+          }
+          copyText(res.password, 'Contraseña SMTP copiada');
+        } else {
+          toast('No hay contraseña guardada para esta cuenta', 'error');
+        }
+      } catch (err) {
+        setBtnLoading(btn, false);
+        toast(err.message, 'error');
+      }
     });
   });
 
@@ -5953,6 +6075,249 @@ async function loadCpanelMail() {
     state.cpanelMail.loading = false;
     renderDashboard();
   }
+}
+
+async function loadCpanelSmtpGuide(email, revealPassword = false) {
+  const sg = state.cpanelMail.smtpGuide;
+  const sameEmail = sg.email === email;
+  sg.email = email;
+  sg.loading = true;
+  if (!sameEmail) {
+    sg.data = null;
+    sg.showPassword = false;
+  }
+  renderDashboard();
+  try {
+    const data = await api('/api/admin/cpanel/mail/smtp-guide', {
+      method: 'POST',
+      body: JSON.stringify({ email, revealPassword }),
+    });
+    sg.data = data;
+    if (revealPassword && data.password) {
+      sg.showPassword = true;
+    }
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    sg.loading = false;
+    renderDashboard();
+  }
+}
+
+function buildDirectSmtpSnippet(cfg, lang, showPassword = false) {
+  const host = cfg.smtpHost || `mail.${cfg.domain}`;
+  const port = cfg.smtpPort || 465;
+  const secure = cfg.smtpSecure !== false;
+  const user = cfg.email;
+  const pass = showPassword && cfg.password ? cfg.password : 'TU_CONTRASEÑA_DEL_BUZON';
+
+  if (lang === 'node') {
+    return `import nodemailer from 'nodemailer';
+
+const transporter = nodemailer.createTransport({
+  host: '${host}',
+  port: ${port},
+  secure: ${secure ? 'true' : 'false'}, // true para 465 (SSL/TLS), false para 587 (STARTTLS)
+  auth: {
+    user: '${user}',
+    pass: '${pass}',
+  },
+});
+
+await transporter.sendMail({
+  from: '"Mi Aplicación" <${user}>',
+  to: 'destino@ejemplo.com',
+  subject: 'Prueba desde SMTP directo de cPanel',
+  html: '<h1>Hola</h1><p>Enviado directamente por SMTP de cPanel.</p>',
+});`;
+  }
+
+  if (lang === 'laravel') {
+    return `MAIL_MAILER=smtp
+MAIL_HOST=${host}
+MAIL_PORT=${port}
+MAIL_USERNAME=${user}
+MAIL_PASSWORD="${pass}"
+MAIL_ENCRYPTION=${secure ? 'ssl' : 'tls'}
+MAIL_FROM_ADDRESS="${user}"
+MAIL_FROM_NAME="\${APP_NAME}"`;
+  }
+
+  if (lang === 'python') {
+    return `import smtplib
+from email.message import EmailMessage
+
+msg = EmailMessage()
+msg['Subject'] = 'Prueba desde SMTP directo de cPanel'
+msg['From'] = '${user}'
+msg['To'] = 'destino@ejemplo.com'
+msg.set_content('Hola, enviado directamente por SMTP de cPanel.')
+
+with smtplib.${secure ? 'SMTP_SSL' : 'SMTP'}('${host}', ${port}) as smtp:
+${secure ? '' : '    smtp.starttls()\n'}    smtp.login('${user}', '${pass}')
+    smtp.send_message(msg)`;
+  }
+
+  if (lang === 'php') {
+    return `<?php
+use PHPMailer\\PHPMailer\\PHPMailer;
+
+$mail = new PHPMailer(true);
+$mail->isSMTP();
+$mail->Host       = '${host}';
+$mail->SMTPAuth   = true;
+$mail->Username   = '${user}';
+$mail->Password   = '${pass}';
+$mail->SMTPSecure = PHPMailer::${secure ? 'ENCRYPTION_SMTPS' : 'ENCRYPTION_STARTTLS'};
+$mail->Port       = ${port};
+
+$mail->setFrom('${user}', 'Mi Aplicación');
+$mail->addAddress('destino@ejemplo.com');
+$mail->Subject = 'Prueba desde SMTP directo de cPanel';
+$mail->Body    = 'Enviado directamente por SMTP de cPanel.';
+$mail->send();`;
+  }
+
+  if (lang === 'client') {
+    return `=== CORREO SALIENTE (SMTP) ===
+Servidor:      ${host}
+Puerto:        ${port} (${secure ? 'SSL/TLS' : 'STARTTLS'})  |  Alternativo: ${cfg.smtpAltPort || 587} (${secure ? 'STARTTLS' : 'SSL/TLS'})
+Usuario:       ${user}
+Contraseña:    ${pass}
+Autenticación: Requerida (Normal / Contraseña)
+
+=== CORREO ENTRANTE (IMAP - Recomendado) ===
+Servidor:      ${cfg.imapHost || host}
+Puerto:        ${cfg.imapPort || 993} (SSL/TLS)
+Usuario:       ${user}
+Contraseña:    ${pass}
+
+=== CORREO ENTRANTE (POP3 - Opcional) ===
+Servidor:      ${cfg.imapHost || host}
+Puerto:        ${cfg.pop3Port || 995} (SSL/TLS)`;
+  }
+
+  return `# Variables SMTP directo de cPanel (sin usar la API HTTP)
+SMTP_HOST=${host}
+SMTP_PORT=${port}
+SMTP_SECURE=${secure ? 'true' : 'false'}
+SMTP_USER=${user}
+SMTP_PASS=${pass}
+SMTP_FROM=${user}
+
+# Alternativa STARTTLS: SMTP_PORT=${cfg.smtpAltPort || 587}, SMTP_SECURE=${secure ? 'false' : 'true'}
+# IMAP entrante: ${cfg.imapHost || host}:${cfg.imapPort || 993} (SSL/TLS)`;
+}
+
+function renderDirectSmtpPanel(email, cm) {
+  const sg = cm.smtpGuide || {};
+  const isLoadedForThis = sg.email === email && sg.data && !sg.loading;
+
+  if (!isLoadedForThis) {
+    return `
+      <div class="smtp-guide-panel">
+        <div class="smtp-guide-head">
+          <div>
+            <strong>Configuración SMTP directo de cPanel · <code>${esc(email)}</code></strong>
+            <p>Consultando puertos y servidor exactos desde cPanel…</p>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" data-cp-cancel>${ICONS.x} Cerrar</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:.65rem;padding:.5rem 0;color:var(--muted);font-size:.82rem">
+          <div class="boot-spinner" style="width:18px;height:18px;border-width:2px;margin:0"></div>
+          Obteniendo parámetros de conexión…
+        </div>
+      </div>
+    `;
+  }
+
+  const cfg = sg.data;
+  const activeLang = sg.lang || 'env';
+  const snippet = buildDirectSmtpSnippet(cfg, activeLang, sg.showPassword);
+  const langs = [
+    { id: 'env', label: '.env / Genérico' },
+    { id: 'node', label: 'Node.js (Nodemailer)' },
+    { id: 'laravel', label: 'Laravel' },
+    { id: 'python', label: 'Python' },
+    { id: 'php', label: 'PHP (PHPMailer)' },
+    { id: 'client', label: 'Outlook / Gmail' },
+  ];
+
+  return `
+    <div class="smtp-guide-panel">
+      <div class="smtp-guide-head">
+        <div>
+          <strong>Usar SMTP directo de cPanel (sin tu API) · <code>${esc(cfg.email)}</code></strong>
+          <p>Conecta cualquier app, backend o cliente de correo directamente al servidor SMTP/IMAP de tu cPanel.</p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" data-cp-cancel>${ICONS.x} Cerrar</button>
+      </div>
+
+      <div class="smtp-guide-grid">
+        <div class="smtp-guide-item">
+          <span class="smtp-guide-lbl">Servidor SMTP (salida)</span>
+          <div class="smtp-guide-val-row">
+            <code>${esc(cfg.smtpHost)}</code>
+            <button type="button" class="icon-btn" data-smtp-guide-val="${esc(cfg.smtpHost)}" data-smtp-guide-label="Servidor SMTP" title="Copiar host">${ICONS.copy}</button>
+          </div>
+        </div>
+        <div class="smtp-guide-item">
+          <span class="smtp-guide-lbl">Puerto SMTP</span>
+          <div class="smtp-guide-val-row">
+            <code>${esc(cfg.smtpPort)} (${cfg.smtpSecure ? 'SSL/TLS' : 'STARTTLS'})</code>
+            <span class="smtp-guide-alt">Alt: ${esc(cfg.smtpAltPort)} (${cfg.smtpSecure ? 'STARTTLS' : 'SSL/TLS'})</span>
+          </div>
+        </div>
+        <div class="smtp-guide-item">
+          <span class="smtp-guide-lbl">Usuario SMTP / IMAP</span>
+          <div class="smtp-guide-val-row">
+            <code>${esc(cfg.email)}</code>
+            <button type="button" class="icon-btn" data-smtp-guide-val="${esc(cfg.email)}" data-smtp-guide-label="Usuario" title="Copiar usuario">${ICONS.copy}</button>
+          </div>
+        </div>
+        <div class="smtp-guide-item">
+          <span class="smtp-guide-lbl">Contraseña del buzón</span>
+          <div class="smtp-guide-val-row">
+            ${cfg.hasStoredPassword ? `
+              <code>${sg.showPassword && cfg.password ? esc(cfg.password) : '••••••••••••'}</code>
+              <button type="button" class="btn btn-secondary btn-sm" data-smtp-guide-reveal-pw="${esc(cfg.email)}" style="padding:.22rem .5rem;font-size:.72rem">
+                ${sg.showPassword ? `${ICONS.eyeOff} Ocultar` : `${ICONS.eye} Ver`}
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm" data-smtp-guide-copy-pw="${esc(cfg.email)}" style="padding:.22rem .5rem;font-size:.72rem">
+                ${ICONS.copy} Copiar
+              </button>
+            ` : `
+              <span style="font-size:.76rem;color:var(--muted)">Usa la clave del buzón en cPanel (o cámbiala en <strong>Cambiar clave</strong>).</span>
+            `}
+          </div>
+        </div>
+        <div class="smtp-guide-item">
+          <span class="smtp-guide-lbl">Servidor IMAP (entrada)</span>
+          <div class="smtp-guide-val-row">
+            <code>${esc(cfg.imapHost)}:${esc(cfg.imapPort)} (SSL/TLS)</code>
+            <button type="button" class="icon-btn" data-smtp-guide-val="${esc(cfg.imapHost)}" data-smtp-guide-label="Servidor IMAP" title="Copiar IMAP">${ICONS.copy}</button>
+          </div>
+        </div>
+        <div class="smtp-guide-item">
+          <span class="smtp-guide-lbl">Autenticación</span>
+          <div class="smtp-guide-val-row">
+            <span style="font-size:.78rem;color:var(--ink-soft)">Requerida · Usuario completo + contraseña</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="smtp-guide-tabs-bar">
+        <div class="smtp-guide-tabs">
+          ${langs.map((l) => `
+            <button type="button" class="smtp-guide-tab ${activeLang === l.id ? 'active' : ''}" data-smtp-guide-lang="${l.id}">${l.label}</button>
+          `).join('')}
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" data-smtp-guide-copy>${ICONS.copy} Copiar código</button>
+      </div>
+
+      <pre class="smtp-guide-code"><code>${esc(snippet)}</code></pre>
+    </div>
+  `;
 }
 
 async function loadMailboxesHub() {

@@ -8,6 +8,8 @@ const {
   getSettings,
   saveSettings,
   listManagedDomains,
+  findStoredMailbox,
+  upsertStoredMailbox,
   getCpanelConfig,
   saveCpanelConfig,
   clearCpanelConfig,
@@ -356,6 +358,14 @@ router.post('/cpanel/mail/create', async (req, res) => {
       quota: parsed.data.quota,
     });
 
+    upsertStoredMailbox({
+      email: created.email,
+      domain: created.domain,
+      user: created.user,
+      provider: 'cpanel',
+      password: parsed.data.password,
+    });
+
     let smtpActivated = false;
     if (parsed.data.useAsSmtp) {
       const clientCfg = await getCpanelClientSettings({ ...creds, email: created.email });
@@ -404,6 +414,15 @@ router.post('/cpanel/mail/password', async (req, res) => {
       saveSettings({ ...current, smtp_pass: parsed.data.password });
       syncedSmtp = true;
     }
+
+    const existingStored = findStoredMailbox(resChange.email);
+    upsertStoredMailbox({
+      email: resChange.email,
+      domain: existingStored?.domain || extractDomain(resChange.email),
+      user: existingStored?.user || resChange.email.split('@')[0],
+      provider: 'cpanel',
+      password: parsed.data.password,
+    });
 
     res.json({ ok: true, email: resChange.email, syncedSmtp });
   } catch (err) {
@@ -466,12 +485,60 @@ router.post('/cpanel/mail/use-smtp', async (req, res) => {
     }
 
     saveSettings(next);
+    upsertStoredMailbox({
+      email,
+      domain,
+      user: email.split('@')[0],
+      provider: 'cpanel',
+      password: parsed.data.password,
+    });
     res.json({
       ok: true,
       email,
       smtpHost: next.smtp_host,
       smtpPort: next.smtp_port,
       smtpSecure: Boolean(next.smtp_secure),
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post('/cpanel/mail/smtp-guide', async (req, res) => {
+  const schema = z.object({
+    email: z.string().email(),
+    revealPassword: z.boolean().optional().default(false),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Email inválido' });
+  }
+  try {
+    const creds = resolveCpanelCreds();
+    const email = parsed.data.email.trim().toLowerCase();
+    const domain = extractDomain(email);
+    const clientCfg = await getCpanelClientSettings({ ...creds, email });
+    const stored = findStoredMailbox(email);
+    const current = getSettings();
+    const storedPass =
+      stored?.password ||
+      (current?.smtp_user?.toLowerCase() === email ? current.smtp_pass : '') ||
+      '';
+
+    res.json({
+      ok: true,
+      email,
+      domain,
+      smtpHost: clientCfg.smtpHost,
+      smtpPort: clientCfg.smtpPort,
+      smtpSecure: Boolean(clientCfg.smtpSecure),
+      smtpAltPort: clientCfg.smtpPort === 465 ? 587 : 465,
+      imapHost: clientCfg.imapHost || clientCfg.smtpHost,
+      imapPort: clientCfg.imapPort || 993,
+      imapSecure: clientCfg.imapSecure !== false,
+      pop3Port: 995,
+      hasStoredPassword: Boolean(storedPass),
+      password: parsed.data.revealPassword && storedPass ? storedPass : null,
     });
   } catch (err) {
     res.status(400).json({ error: err.message });
