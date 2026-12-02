@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const dns = require('dns').promises;
 const { execFileSync } = require('child_process');
 const {
   getSettings,
@@ -766,10 +767,85 @@ async function restoreMigrationBackup(backup, { recreateOnServer = true, targetD
   return report;
 }
 
+/**
+ * Verifies whether the active domain's public MX record actually routes inbound mail
+ * to this server (so users immediately know if MX still points to Migadu/Google/etc.).
+ */
+async function checkInboundMxStatus(domain) {
+  const dom = extractDomain(domain || getSettings()?.from_email || '');
+  if (!dom) return null;
+
+  const provider = getActiveProvider();
+  const settings = getSettings();
+  const expectedHost = provider === 'coolify'
+    ? `mail.${dom}`
+    : (settings?.smtp_host && settings.smtp_host !== 'mail' ? settings.smtp_host.toLowerCase() : `mail.${dom}`);
+
+  const withTimeout = (p, ms = 2500) => Promise.race([
+    p,
+    new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms)),
+  ]);
+
+  try {
+    const mxList = await withTimeout(dns.resolveMx(dom));
+    const sorted = [...mxList].sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99));
+    const exchanges = sorted.map((m) => String(m.exchange || '').replace(/\.$/, '').toLowerCase());
+    const formatted = sorted.map((m) => `${String(m.exchange || '').replace(/\.$/, '')} (prioridad ${m.priority})`);
+
+    // Direct hostname match (mail.dominio.com or domain itself on cPanel)
+    let pointsHere = exchanges.some((ex) => ex === expectedHost || (provider === 'cpanel' && ex === dom));
+
+    // Also compare IPv4 of expectedHost vs MX host (covers custom hostnames pointing to same VPS/cPanel IP)
+    if (!pointsHere && expectedHost) {
+      try {
+        const expectedIps = await withTimeout(dns.resolve4(expectedHost), 1500);
+        for (const ex of exchanges.slice(0, 3)) {
+          try {
+            const exIps = await withTimeout(dns.resolve4(ex), 1500);
+            if (exIps.some((ip) => expectedIps.includes(ip))) {
+              pointsHere = true;
+              break;
+            }
+          } catch {}
+        }
+      } catch {}
+    }
+
+    return {
+      domain: dom,
+      checked: true,
+      ok: pointsHere,
+      expectedHost,
+      actualMx: formatted,
+      provider,
+    };
+  } catch (err) {
+    if (err.code === 'ENODATA' || err.code === 'ENOTFOUND') {
+      return {
+        domain: dom,
+        checked: true,
+        ok: false,
+        expectedHost,
+        actualMx: [],
+        provider,
+      };
+    }
+    return {
+      domain: dom,
+      checked: false,
+      ok: true,
+      expectedHost,
+      actualMx: [],
+      provider,
+    };
+  }
+}
+
 module.exports = {
   getActiveProvider,
   getCollectorEmail,
   getAvailableDomains,
+  checkInboundMxStatus,
   generateDmsPasswordHash,
   listAllMailboxes,
   createMailbox,

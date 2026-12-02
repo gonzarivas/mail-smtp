@@ -11,6 +11,7 @@ const {
   getActiveProvider,
   getCollectorEmail,
   getAvailableDomains,
+  checkInboundMxStatus,
   listAllMailboxes,
   createMailbox,
   updateMailboxPassword,
@@ -42,6 +43,7 @@ router.get('/', async (_req, res) => {
       getAvailableDomains(),
       listAllMailboxes(),
     ]);
+    const mxCheck = await checkInboundMxStatus(domains[0]);
     res.json({
       provider: getActiveProvider(),
       collectorEmail: getCollectorEmail(),
@@ -49,6 +51,7 @@ router.get('/', async (_req, res) => {
       mailboxes,
       aliases: listAliases(),
       imap: getImapStatus(),
+      mxCheck,
     });
   } catch (err) {
     res.status(400).json({ error: err.message });

@@ -67,6 +67,7 @@ const state = {
     mailboxes: [],
     aliases: [],
     imap: null,
+    mxCheck: null,
     messages: [],
     selectedMsgId: null,
     selectedMsg: null,
@@ -3291,6 +3292,30 @@ function renderMailboxesHub(o, s) {
     `;
   }
 
+  const mx = h.mxCheck;
+  const mxWarning = (mx && mx.checked && !mx.ok) ? `
+    <div class="callout amber mb-2">
+      <div class="callout-ico">${ICONS.alert}</div>
+      <div class="callout-body">
+        <h3>El correo entrante de <code>${esc(mx.domain)}</code> todavía NO llega a este servidor</h3>
+        <p>
+          ${mx.actualMx?.length
+            ? `Tu registro DNS <strong>MX</strong> actual apunta a <code>${esc(mx.actualMx.join(', '))}</code> en lugar de <code>${esc(mx.expectedHost)}</code>. Por eso los envíos a tus máscaras rebotan con <code>550 mailbox unavailable</code> desde ese otro servidor.`
+            : `No se encontró un registro DNS <strong>MX</strong> para <code>${esc(mx.domain)}</code>.`}
+        </p>
+        <p class="mt-1">
+          <strong>Opción A (dominio principal):</strong> cambia el registro <code>MX</code> de <code>${esc(mx.domain)}</code> a <code>${esc(mx.expectedHost)}</code> (prioridad <code>10</code>).<br/>
+          <strong>Opción B (sin tocar tu correo actual):</strong> crea un registro <code>MX</code> para un subdominio (ej. <code>m.${esc(mx.domain)}</code> → <code>${esc(mx.expectedHost)}</code>, prioridad <code>10</code>) y escribe <code>m.${esc(mx.domain)}</code> en el campo <em>Dominio</em>.
+        </p>
+      </div>
+    </div>
+  ` : '';
+
+  const domainOptions = [...new Set([...domains, ...(mode === 'coolify' && defaultDomain && !defaultDomain.startsWith('m.') ? [`m.${defaultDomain}`] : [])])];
+  const domainFieldHtml = mode === 'coolify'
+    ? `<input id="al-domain" name="domain" type="text" required list="hub-domains-list" value="${esc(defaultDomain)}" placeholder="${esc(defaultDomain)}" autocomplete="off" /><datalist id="hub-domains-list">${domainOptions.map((d) => `<option value="${esc(d)}"></option>`).join('')}</datalist>`
+    : `<select id="al-domain" name="domain">${domains.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}</select>`;
+
   let body = '';
 
   /* --- SUBTAB 1: MASKED ALIASES --- */
@@ -3337,9 +3362,7 @@ function renderMailboxesHub(o, s) {
               <div class="form-grid-3">
                 <div class="field">
                   <label for="al-domain">Dominio</label>
-                  <select id="al-domain" name="domain">
-                    ${domains.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}
-                  </select>
+                  ${domainFieldHtml}
                 </div>
                 <div class="field">
                   <label for="al-forward">Reenviar todos a (tu correo real)</label>
@@ -3357,9 +3380,7 @@ function renderMailboxesHub(o, s) {
                   <div class="email-compose-addon">
                     <input id="al-single-user" name="email" type="text" required placeholder="mail1" autocomplete="off" />
                     <span class="at-sep">@</span>
-                    <select id="al-domain" name="domain">
-                      ${domains.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}
-                    </select>
+                    ${domainFieldHtml}
                   </div>
                 </div>
                 <div class="field">
@@ -3856,7 +3877,7 @@ function renderMailboxesHub(o, s) {
     `;
   }
 
-  return `${subNav}${body}`;
+  return `${subNav}${mxWarning}${body}`;
 }
 
 function renderLogsTable(filtered, totalCount) {
@@ -5054,6 +5075,7 @@ async function loadMailboxesHub() {
     state.hub.mailboxes = hubData.mailboxes || [];
     state.hub.aliases = hubData.aliases || [];
     state.hub.imap = msgData.imap || hubData.imap || null;
+    state.hub.mxCheck = hubData.mxCheck || null;
     state.hub.messages = msgData.messages || [];
     state.hub.loaded = true;
   } catch (err) {
