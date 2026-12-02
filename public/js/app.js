@@ -6358,10 +6358,15 @@ function renderDirectSmtpPanel(email, cm, { standalone = false } = {}) {
             <button type="button" class="smtp-guide-tab ${activeLang === l.id ? 'active' : ''}" data-smtp-guide-lang="${l.id}">${l.label}</button>
           `).join('')}
         </div>
-        <button type="button" class="btn btn-secondary btn-sm" data-smtp-guide-copy>${ICONS.copy} Copiar código</button>
       </div>
 
-      <pre class="smtp-guide-code"><code>${esc(snippet)}</code></pre>
+      <div class="code-window">
+        <div class="code-window-bar">
+          <span class="code-window-title">${esc(langs.find((l) => l.id === activeLang)?.label || activeLang)} · SMTP ${esc(cfg.smtpHost)}:${esc(cfg.smtpPort)}</span>
+          <button type="button" class="copy-code-btn" data-smtp-guide-copy>${ICONS.copy} Copiar código</button>
+        </div>
+        <pre><code>${highlightCode(snippet)}</code></pre>
+      </div>
     </div>
   `;
 }
