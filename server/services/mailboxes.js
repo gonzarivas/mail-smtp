@@ -21,7 +21,7 @@ const {
   deleteAlias,
 } = require('../db');
 const { getMailConfigDir } = require('../config');
-const { extractDomain } = require('./mail');
+const { extractDomain, createPublicDnsResolver, publicDnsLookup } = require('./mail');
 const {
   listCpanelDomains,
   listCpanelEmails,
@@ -821,8 +821,10 @@ async function checkInboundMxStatus(domain) {
     new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms)),
   ]);
 
+  const resolver = createPublicDnsResolver();
+
   try {
-    const mxList = await withTimeout(dns.resolveMx(dom));
+    const mxList = await withTimeout(publicDnsLookup(resolver, 'resolveMx', dom));
     const sorted = [...mxList].sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99));
     const exchanges = sorted.map((m) => String(m.exchange || '').replace(/\.$/, '').toLowerCase());
     const formatted = sorted.map((m) => `${String(m.exchange || '').replace(/\.$/, '')} (prioridad ${m.priority})`);
@@ -833,10 +835,10 @@ async function checkInboundMxStatus(domain) {
     // Also compare IPv4 of expectedHost vs MX host (covers custom hostnames pointing to same VPS/cPanel IP)
     if (!pointsHere && expectedHost) {
       try {
-        const expectedIps = await withTimeout(dns.resolve4(expectedHost), 1500);
+        const expectedIps = await withTimeout(publicDnsLookup(resolver, 'resolve4', expectedHost), 1500);
         for (const ex of exchanges.slice(0, 3)) {
           try {
-            const exIps = await withTimeout(dns.resolve4(ex), 1500);
+            const exIps = await withTimeout(publicDnsLookup(resolver, 'resolve4', ex), 1500);
             if (exIps.some((ip) => expectedIps.includes(ip))) {
               pointsHere = true;
               break;

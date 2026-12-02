@@ -610,12 +610,36 @@ async function verifySmtp(config) {
     };
   }
 
+  function createPublicDnsResolver() {
+    try {
+      const resolver = new dns.Resolver({ timeout: 3000, tries: 2 });
+      resolver.setServers(['1.1.1.1', '8.8.8.8', '1.0.0.1']);
+      return resolver;
+    } catch {
+      return null;
+    }
+  }
+
+  async function publicDnsLookup(resolver, method, target) {
+    if (resolver) {
+      try {
+        return await resolver[method](target);
+      } catch (err) {
+        if (err && (err.code === 'ENODATA' || err.code === 'ENOTFOUND')) {
+          throw err;
+        }
+      }
+    }
+    return dns[method](target);
+  }
+
   async function checkDns(domain, { selector = 'mail', expectedIp = null, smtpHost = '' } = {}) {
     const d = extractDomain(domain);
     const isInternal = !smtpHost || isInternalSmtpHost(smtpHost);
     const dkimLocal = isInternal ? readDkimRecord(d) : null;
     const dkimSelector = dkimLocal?.selector || selector;
     const publicMailHost = `mail.${d}`;
+    const resolver = createPublicDnsResolver();
 
     const result = {
       domain: d,
@@ -630,7 +654,7 @@ async function verifySmtp(config) {
     await Promise.all([
       (async () => {
         try {
-          const ips = await dns.resolve4(publicMailHost);
+          const ips = await publicDnsLookup(resolver, 'resolve4', publicMailHost);
           result.a.records = ips;
           result.a.found = ips.length > 0;
           result.a.ok = expectedIp ? ips.includes(expectedIp) : ips.length > 0;
@@ -640,7 +664,7 @@ async function verifySmtp(config) {
       })(),
       (async () => {
         try {
-          const txt = await dns.resolveTxt(d);
+          const txt = await publicDnsLookup(resolver, 'resolveTxt', d);
           const flat = txt.map((parts) => parts.join(''));
           const spf = flat.filter((r) => r.toLowerCase().startsWith('v=spf1'));
           result.spf.records = spf;
@@ -658,7 +682,7 @@ async function verifySmtp(config) {
       })(),
       (async () => {
         try {
-          const dkimTxt = await dns.resolveTxt(`${dkimSelector}._domainkey.${d}`);
+          const dkimTxt = await publicDnsLookup(resolver, 'resolveTxt', `${dkimSelector}._domainkey.${d}`);
           const flat = dkimTxt.map((parts) => parts.join(''));
           const dkim = flat.filter((r) => r.toLowerCase().includes('dkim1'));
           result.dkim.records = dkim;
@@ -677,7 +701,7 @@ async function verifySmtp(config) {
       })(),
       (async () => {
         try {
-          const dmarcTxt = await dns.resolveTxt(`_dmarc.${d}`);
+          const dmarcTxt = await publicDnsLookup(resolver, 'resolveTxt', `_dmarc.${d}`);
           const flat = dmarcTxt.map((parts) => parts.join(''));
           const dmarc = flat.filter((r) => r.toLowerCase().startsWith('v=dmarc1'));
           result.dmarc.records = dmarc;
@@ -689,7 +713,7 @@ async function verifySmtp(config) {
       })(),
       (async () => {
         try {
-          const mx = await dns.resolveMx(d);
+          const mx = await publicDnsLookup(resolver, 'resolveMx', d);
           result.mx.records = mx
             .sort((a, b) => a.priority - b.priority)
             .map((m) => `${m.priority} ${m.exchange}`);
@@ -714,7 +738,7 @@ async function verifySmtp(config) {
     result.ptr.ip = targetIp;
     if (isInternal && targetIp) {
       try {
-        const hosts = await dns.reverse(targetIp);
+        const hosts = await publicDnsLookup(resolver, 'reverse', targetIp);
         const cleanHosts = hosts.map((h) => h.replace(/\.$/, '').toLowerCase());
         result.ptr.records = cleanHosts;
         result.ptr.found = cleanHosts.length > 0;
@@ -756,6 +780,8 @@ async function verifySmtp(config) {
     suggestDnsRecords,
     suggestDnsRecordsAsync,
     checkDns,
+    createPublicDnsResolver,
+    publicDnsLookup,
     detectPublicIp,
     readDkimRecord,
     guessSmtpDefaults,
