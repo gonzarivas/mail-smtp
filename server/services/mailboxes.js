@@ -562,45 +562,6 @@ async function createMaskedAlias({
   return row;
 }
 
-async function createMaskedAliasBatch({
-  prefix = 'mail',
-  from = 1,
-  to = 10,
-  domain,
-  forwardTo,
-  labelPrefix = '',
-  tagSubject = true,
-  reverseAlias = true,
-}) {
-  const start = Number(from);
-  const end = Number(to);
-  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start) {
-    throw new Error('Rango inválido (ej. desde 1 hasta 10)');
-  }
-  if (end - start + 1 > 50) {
-    throw new Error('Máximo 50 máscaras por lote');
-  }
-  const cleanPrefix = String(prefix || '').trim().toLowerCase();
-  if (!cleanPrefix || !/^[a-z0-9._-]+$/i.test(cleanPrefix)) {
-    throw new Error('Prefijo inválido (solo letras, números, puntos o guiones)');
-  }
-
-  const created = [];
-  for (let i = start; i <= end; i++) {
-    const row = await createMaskedAlias({
-      email: `${cleanPrefix}${i}`,
-      domain,
-      forwardTo,
-      label: labelPrefix ? `${labelPrefix} ${i}` : '',
-      tagSubject,
-      reverseAlias,
-      active: true,
-    });
-    created.push(row);
-  }
-  return created;
-}
-
 async function updateMaskedAlias(email, patch) {
   const existing = findAlias(email);
   if (!existing) throw new Error('Máscara no encontrada');
@@ -893,7 +854,6 @@ module.exports = {
   updateMailboxPassword,
   removeMailbox,
   createMaskedAlias,
-  createMaskedAliasBatch,
   updateMaskedAlias,
   removeMaskedAlias,
   exportMigrationBackup,

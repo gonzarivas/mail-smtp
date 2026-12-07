@@ -82,7 +82,6 @@ const state = {
   },
   hub: {
     subTab: 'aliases', // aliases | inbox | accounts | backup
-    aliasMode: 'batch', // single | batch
     loaded: false,
     loading: false,
     domains: [],
@@ -409,43 +408,9 @@ function getApiOperations() {
       ],
     },
     {
-      id: 'create-alias-batch',
-      group: 'Máscaras',
-      label: 'Crear lote (mail1..10)',
-      method: 'POST',
-      path: '/api/mailboxes/aliases',
-      description: `Crea múltiples correos enmascarados en una sola llamada (ej. mail1@${dom} hasta mail10@${dom}) reenviando todos a admin@${dom} con etiqueta y respuesta enmascarada.`,
-      payload: {
-        batch: true,
-        prefix: 'mail',
-        from: 1,
-        to: 10,
-        domain: dom,
-        forwardTo: `admin@${dom}`,
-        labelPrefix: 'Canal',
-        tagSubject: true,
-        reverseAlias: true,
-      },
-      response: {
-        ok: true,
-        count: 10,
-        aliases: [{ email: `mail1@${dom}`, forward_to: `admin@${dom}`, label: 'Canal 1', active: true }],
-      },
-      fields: [
-        { name: 'batch', type: 'boolean', req: 'true', reqKind: 'info', desc: 'Activa la creación secuencial en lote.' },
-        { name: 'prefix', type: 'string', req: 'Requerido', reqKind: 'info', desc: 'Prefijo del correo (ej. "mail" genera mail1, mail2…).' },
-        { name: 'from / to', type: 'number', req: 'Requerido', reqKind: 'info', desc: 'Rango numérico (ej. from: 1, to: 10; máximo 100 por llamada).' },
-        { name: 'domain', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Dominio donde se crean las máscaras (por defecto el dominio activo).' },
-        { name: 'forwardTo', type: 'string', req: 'Requerido', reqKind: 'info', desc: 'Buzón real donde recibirás todos los correos (ej. admin@dominio.com).' },
-        { name: 'labelPrefix', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Etiqueta visible en el asunto/banner (ej. "Canal" → "Canal 1").' },
-        { name: 'tagSubject', type: 'boolean', req: 'Opcional', reqKind: 'neutral', desc: 'Agrega [Etiqueta · mail3@dominio.com] al asunto reenviado (default: true).' },
-        { name: 'reverseAlias', type: 'boolean', req: 'Opcional', reqKind: 'neutral', desc: 'Genera Reply-To enmascarado para responder desde tu cliente de correo (default: true).' },
-      ],
-    },
-    {
       id: 'create-alias',
       group: 'Máscaras',
-      label: 'Crear 1 máscara',
+      label: 'Crear máscara',
       method: 'POST',
       path: '/api/mailboxes/aliases',
       description: 'Crea un correo enmascarado individual que guarda el mensaje original completo y reenvía con identificación de máscara.',
@@ -3960,82 +3925,40 @@ function renderMailboxesHub(o, s) {
 
   /* --- SUBTAB 1: MASKED ALIASES --- */
   if (h.subTab === 'aliases') {
-    const isBatch = h.aliasMode === 'batch';
     body = `
       <div class="card">
         <div class="card-header">
           <div>
-            <h2>Crear correos enmascarados · <code>@${esc(activeDomain)}</code></h2>
-            <p>Todo lo que llegue a estas máscaras se conserva con su remitente original, se reenvía a tu correo destino con prefijo visible y puedes responder <strong>como la máscara original</strong>.</p>
-          </div>
-          <div class="filter-pills" role="group" aria-label="Tipo de creación">
-            <button type="button" class="filter-pill ${!isBatch ? 'active' : ''}" data-alias-mode="single">1 máscara</button>
-            <button type="button" class="filter-pill ${isBatch ? 'active' : ''}" data-alias-mode="batch">En lote (mail1..10)</button>
+            <h2>Crear correo enmascarado · <code>@${esc(activeDomain)}</code></h2>
+            <p>Todo lo que llegue a esta máscara se conserva con su remitente original, se reenvía a tu correo destino con prefijo visible y puedes responder <strong>como la máscara original</strong>.</p>
           </div>
         </div>
         <div class="card-body">
           <form id="hub-alias-form" style="max-width:780px">
-            ${isBatch ? `
-              <input type="hidden" id="al-domain" name="domain" value="${esc(activeDomain)}" />
-              <div class="form-grid-3">
-                <div class="field">
-                  <label for="al-prefix">Prefijo</label>
-                  <input id="al-prefix" name="prefix" type="text" required value="mail" placeholder="mail" />
-                </div>
-                <div class="field">
-                  <label for="al-from">Desde número</label>
-                  <input id="al-from" name="from" type="number" min="0" required value="1" />
-                </div>
-                <div class="field">
-                  <label for="al-to">Hasta número</label>
-                  <input id="al-to" name="to" type="number" min="1" required value="10" />
-                </div>
-              </div>
-
-              <div class="batch-preview" id="batch-preview">
-                <span>Se crearán:</span>
-                <code>mail1@${esc(activeDomain)}</code>
-                <code>mail2@${esc(activeDomain)}</code>
-                <span>…</span>
-                <code>mail10@${esc(activeDomain)}</code>
-              </div>
-
-              <div class="form-grid-2">
-                <div class="field">
-                  <label for="al-forward">Reenviar todos a (tu correo real)</label>
-                  <input id="al-forward" name="forwardTo" type="email" required value="${esc(defaultForward)}" placeholder="admin@dominio.com" />
-                </div>
-                <div class="field">
-                  <label for="al-label-prefix">Etiqueta opcional</label>
-                  <input id="al-label-prefix" name="labelPrefix" type="text" placeholder="Ej. Cuenta" />
-                </div>
-              </div>
-            ` : `
-              <div class="form-grid-2">
-                <div class="field">
-                  <label for="al-single-user">Dirección enmascarada</label>
-                  <div class="email-compose-addon">
-                    <input id="al-single-user" name="email" type="text" required placeholder="mail1" autocomplete="off" />
-                    <span class="at-sep">@</span>
-                    ${domainLockedAddon}
-                  </div>
-                </div>
-                <div class="field">
-                  <label for="al-forward">Reenviar a (correo receptor)</label>
-                  <input id="al-forward" name="forwardTo" type="email" required value="${esc(defaultForward)}" placeholder="admin@dominio.com" />
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="al-single-user">Dirección enmascarada</label>
+                <div class="email-compose-addon">
+                  <input id="al-single-user" name="email" type="text" required placeholder="ventas" autocomplete="off" />
+                  <span class="at-sep">@</span>
+                  ${domainLockedAddon}
                 </div>
               </div>
               <div class="field">
-                <label for="al-label">Etiqueta identificadora (opcional)</label>
-                <input id="al-label" name="label" type="text" placeholder="Ej. Proveedores, Registro Web, Cliente A…" />
+                <label for="al-forward">Reenviar a (correo receptor)</label>
+                <input id="al-forward" name="forwardTo" type="email" required value="${esc(defaultForward)}" placeholder="admin@dominio.com" />
               </div>
-            `}
+            </div>
+            <div class="field">
+              <label for="al-label">Etiqueta identificadora (opcional)</label>
+              <input id="al-label" name="label" type="text" placeholder="Ej. Proveedores, Registro Web, Cliente A…" />
+            </div>
 
             <div class="toggle-list mb-2">
               <label class="toggle-row" for="al-tag-subject">
                 <span class="toggle-info">
                   <strong>Identificar máscara en el Asunto y cuerpo</strong>
-                  <span>Agrega <code>[mail1@${esc(defaultDomain)}]</code> al asunto y un encabezado con el remitente original intacto.</span>
+                  <span>Agrega <code>[ventas@${esc(defaultDomain)}]</code> al asunto y un encabezado con el remitente original intacto.</span>
                 </span>
                 <span class="switch">
                   <input type="checkbox" id="al-tag-subject" name="tagSubject" checked />
@@ -4046,7 +3969,7 @@ function renderMailboxesHub(o, s) {
               <label class="toggle-row" for="al-reverse">
                 <span class="toggle-info">
                   <strong>Responder como la máscara original (Reverse Alias)</strong>
-                  <span>Al responder desde tu correo destino (o desde la Bandeja), el destinatario recibe la respuesta desde <code>mailX@${esc(defaultDomain)}</code> sin ver tu correo real.</span>
+                  <span>Al responder desde tu correo destino (o desde la Bandeja), el destinatario recibe la respuesta desde tu máscara sin ver tu correo real.</span>
                 </span>
                 <span class="switch">
                   <input type="checkbox" id="al-reverse" name="reverseAlias" checked />
@@ -4056,7 +3979,7 @@ function renderMailboxesHub(o, s) {
             </div>
 
             <button id="hub-alias-submit" type="submit" class="btn btn-primary">
-              ${ICONS.plus} ${isBatch ? 'Crear lote de máscaras' : 'Crear correo enmascarado'}
+              ${ICONS.plus} Crear correo enmascarado
             </button>
           </form>
         </div>
@@ -5810,66 +5733,27 @@ function bindMailboxesHub() {
     });
   });
 
-  // Single vs Batch mask mode
-  app.querySelectorAll('[data-alias-mode]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.hub.aliasMode = btn.dataset.aliasMode;
-      renderDashboard();
-    });
-  });
-
-  // Live preview for batch masks (mail1..mail10)
-  const updateBatchPreview = () => {
-    const preview = document.getElementById('batch-preview');
-    if (!preview) return;
-    const prefix = (document.getElementById('al-prefix')?.value || 'mail').trim() || 'mail';
-    const from = Number(document.getElementById('al-from')?.value || 1);
-    const to = Number(document.getElementById('al-to')?.value || 10);
-    const dom = document.getElementById('al-domain')?.value || state.overview?.settings?.domain || 'tudominio.com';
-    const count = Math.max(0, to - from + 1);
-    preview.innerHTML = count > 0
-      ? `<span>Se crearán <strong>${count}</strong> máscaras:</span><code>${esc(prefix)}${from}@${esc(dom)}</code>${count > 1 ? `<code>${esc(prefix)}${from + 1}@${esc(dom)}</code>` : ''}${count > 2 ? `<span>…</span><code>${esc(prefix)}${to}@${esc(dom)}</code>` : ''}`
-      : `<span>Ajusta el rango (Desde debe ser menor o igual que Hasta).</span>`;
-  };
-  ['al-prefix', 'al-from', 'al-to', 'al-domain'].forEach((id) => {
-    document.getElementById(id)?.addEventListener('input', updateBatchPreview);
-    document.getElementById(id)?.addEventListener('change', updateBatchPreview);
-  });
-
-  // Create masked alias (single or batch)
+  // Create masked alias
   document.getElementById('hub-alias-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
     const btn = document.getElementById('hub-alias-submit');
-    const isBatch = state.hub.aliasMode === 'batch';
-    setBtnLoading(btn, true, isBatch ? 'Creando lote…' : 'Creando máscara…');
+    setBtnLoading(btn, true, 'Creando máscara…');
     try {
-      const payload = isBatch
-        ? {
-            batch: true,
-            prefix: String(fd.get('prefix') || 'mail').trim(),
-            from: Number(fd.get('from') || 1),
-            to: Number(fd.get('to') || 10),
-            domain: String(fd.get('domain') || '').trim(),
-            forwardTo: String(fd.get('forwardTo') || '').trim(),
-            labelPrefix: String(fd.get('labelPrefix') || '').trim(),
-            tagSubject: Boolean(document.getElementById('al-tag-subject')?.checked),
-            reverseAlias: Boolean(document.getElementById('al-reverse')?.checked),
-          }
-        : {
-            email: String(fd.get('email') || '').trim(),
-            domain: String(fd.get('domain') || '').trim(),
-            forwardTo: String(fd.get('forwardTo') || '').trim(),
-            label: String(fd.get('label') || '').trim(),
-            tagSubject: Boolean(document.getElementById('al-tag-subject')?.checked),
-            reverseAlias: Boolean(document.getElementById('al-reverse')?.checked),
-          };
+      const payload = {
+        email: String(fd.get('email') || '').trim(),
+        domain: String(fd.get('domain') || '').trim(),
+        forwardTo: String(fd.get('forwardTo') || '').trim(),
+        label: String(fd.get('label') || '').trim(),
+        tagSubject: Boolean(document.getElementById('al-tag-subject')?.checked),
+        reverseAlias: Boolean(document.getElementById('al-reverse')?.checked),
+      };
 
       const res = await api('/api/mailboxes/aliases', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
-      toast(isBatch ? `${res.count} máscaras creadas correctamente` : `Máscara ${res.alias.email} creada`);
+      toast(`Máscara ${res.alias.email} creada`);
       await loadMailboxesHub();
     } catch (err) {
       setBtnLoading(btn, false);

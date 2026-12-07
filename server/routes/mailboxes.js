@@ -18,7 +18,6 @@ const {
   removeMailbox,
   listAliases,
   createMaskedAlias,
-  createMaskedAliasBatch,
   updateMaskedAlias,
   removeMaskedAlias,
   exportMigrationBackup,
@@ -96,7 +95,7 @@ router.post('/', async (req, res) => {
 });
 
 /* ============================================================================
-   MASKED ALIASES (SINGLE, BATCH mail1..mail10, TOGGLE, DELETE)
+   MASKED ALIASES (CREATE, TOGGLE, DELETE)
    ============================================================================ */
 router.get('/aliases', (_req, res) => {
   res.json({ aliases: listAliases(), collectorEmail: getCollectorEmail() });
@@ -105,26 +104,6 @@ router.get('/aliases', (_req, res) => {
 router.post('/aliases', async (req, res) => {
   const body = req.body || {};
   try {
-    if (body.batch) {
-      const batchSchema = z.object({
-        batch: z.literal(true),
-        prefix: z.string().min(1).max(32).default('mail'),
-        from: z.coerce.number().int().min(0).default(1),
-        to: z.coerce.number().int().min(1).default(10),
-        domain: z.string().optional(),
-        forwardTo: z.string().email(),
-        labelPrefix: z.string().max(60).optional().default(''),
-        tagSubject: z.boolean().optional().default(true),
-        reverseAlias: z.boolean().optional().default(true),
-      });
-      const parsed = batchSchema.safeParse(body);
-      if (!parsed.success) {
-        return res.status(400).json({ error: 'Revisa prefijo, rango (ej. 1 a 10) y correo destino válido' });
-      }
-      const created = await createMaskedAliasBatch(parsed.data);
-      return res.json({ ok: true, count: created.length, aliases: created });
-    }
-
     const singleSchema = z.object({
       email: z.string().min(1),
       domain: z.string().optional(),
