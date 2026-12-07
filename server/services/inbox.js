@@ -336,14 +336,32 @@ async function processIncomingMessage({ uid = null, rawSource, collectorEmail = 
   const fwdMb = normCollector ? findStoredMailbox(normCollector) : null;
   if (fwdMb && fwdMb.forward_active && fwdMb.forward_to && fromEmail !== fwdMb.email) {
     const forwardDest = String(fwdMb.forward_to || '').trim().toLowerCase();
-    // Evita bucle: si el destino del forwarding vuelve a escribir al buzón
-    // (p.ej. respondió al From en vez del Reply-To reverse-alias), no reenviar otra vez.
+    const hdrs = parsed.headers;
+    const alreadyRelayed =
+      Boolean(hdrs?.get('x-original-mailbox')) ||
+      Boolean(hdrs?.get('x-dispatch-alias')) ||
+      /recibido en (correo enmascarado|m[aá]scara|buz[oó]n)|reenv[ií]o de buz[oó]n/i.test(
+        `${text}\n${html}`
+      );
+    // Evita bucle: destino del forwarding vuelve a escribir al buzón
     if (fromEmail && forwardDest && fromEmail === forwardDest) {
       return {
         action: 'ignored-forward-loop',
         mailbox: fwdMb.email,
         fromEmail,
         forwardTo: forwardDest,
+      };
+    }
+    // Evita eco de reverse-alias / reenvíos ya procesados que volvieron al INBOX
+    if (
+      alreadyRelayed ||
+      /^reply\+[a-f0-9]+@/i.test(fromEmail) ||
+      /\+reply-[a-f0-9]+@/i.test(fromEmail)
+    ) {
+      return {
+        action: 'ignored-relay-echo',
+        mailbox: fwdMb.email,
+        fromEmail,
       };
     }
     // Evita re-taggear mensajes que ya pasaron por este reenvío
@@ -389,10 +407,14 @@ async function processIncomingMessage({ uid = null, rawSource, collectorEmail = 
       forward_to: fwdMb.forward_to,
     };
 
+    // Importante: NO enviar el reenvío "From: buzón". Eso hace parecer que
+    // prueba123@ escribió el mensaje original. Igual que las máscaras: From del
+    // dominio/SMTP y Reply-To con reverse-alias para poder contestar como el buzón.
     await sendMail({
       to: fwdMb.forward_to,
-      fromEmail: fwdMb.email,
-      fromName: fromName ? `${fromName} (vía ${localPart})` : localPart,
+      fromName: fromName
+        ? `${fromName} (vía ${localPart})`
+        : `Correo vía ${localPart}`,
       subject: fwdSubject,
       html: buildMaskedForwardHtml({
         alias: pseudoAlias,
