@@ -27,6 +27,9 @@ const {
   getImapStatus,
   replyToInboxMessage,
   syncInboxNow,
+  listRealMailboxFolders,
+  listRealMailboxMessages,
+  getRealMailboxMessage,
 } = require('../services/inbox');
 
 const router = express.Router();
@@ -254,8 +257,59 @@ router.post('/restore', async (req, res) => {
 });
 
 /* ============================================================================
-   SINGLE MAILBOX MUTATIONS (KEEP LAST SO NAMED ROUTES MATCH FIRST)
+   REAL MAILBOX IMAP READER & MUTATIONS (KEEP LAST SO NAMED ROUTES MATCH FIRST)
    ============================================================================ */
+router.get('/:email/folders', async (req, res) => {
+  try {
+    const email = decodeURIComponent(req.params.email);
+    const passwordOverride = String(req.headers['x-mailbox-password'] || '');
+    const result = await listRealMailboxFolders(email, { passwordOverride });
+    res.json(result);
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message, code: err.code || null });
+  }
+});
+
+router.get('/:email/messages', async (req, res) => {
+  try {
+    const email = decodeURIComponent(req.params.email);
+    const folder = String(req.query.folder || 'INBOX');
+    const limit = Number(req.query.limit) || 30;
+    const unseenOnly = req.query.unseen === 'true' || req.query.unseen === '1';
+    const passwordOverride = String(req.headers['x-mailbox-password'] || '');
+    const result = await listRealMailboxMessages(email, {
+      folder,
+      limit,
+      unseenOnly,
+      passwordOverride,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message, code: err.code || null });
+  }
+});
+
+router.get('/:email/messages/:uid', async (req, res) => {
+  try {
+    const email = decodeURIComponent(req.params.email);
+    const uid = Number(req.params.uid);
+    const folder = String(req.query.folder || 'INBOX');
+    const markSeen = req.query.markSeen !== 'false' && req.query.markSeen !== '0';
+    const includeAttachments =
+      req.query.includeAttachments === 'true' || req.query.includeAttachments === '1';
+    const passwordOverride = String(req.headers['x-mailbox-password'] || '');
+    const result = await getRealMailboxMessage(email, uid, {
+      folder,
+      markSeen,
+      includeAttachments,
+      passwordOverride,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message, code: err.code || null });
+  }
+});
+
 router.patch('/:email/password', async (req, res) => {
   const schema = z.object({ password: z.string().min(6) });
   const parsed = schema.safeParse(req.body || {});

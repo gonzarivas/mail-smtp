@@ -587,6 +587,258 @@ function startInboxWorker() {
   if (pollTimer.unref) pollTimer.unref();
 }
 
+function formatImapAddressList(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((a) => ({
+      name: a.name || '',
+      address: String(a.address || '').toLowerCase(),
+    }))
+    .filter((a) => a.address);
+}
+
+function resolveImapForMailbox(email, { passwordOverride = '' } = {}) {
+  const normEmail = String(email || '').trim().toLowerCase();
+  if (!normEmail || !normEmail.includes('@')) {
+    throw Object.assign(new Error('Correo de buzón inválido'), { status: 400 });
+  }
+
+  const domain = extractDomain(normEmail);
+  const settings = getSettings();
+  const cp = getCpanelConfig();
+  const stored = findStoredMailbox(normEmail);
+  const managed = listManagedDomains().find((d) => d.domain === domain) || null;
+
+  let pass = String(passwordOverride || '').trim();
+  if (!pass && stored?.password_enc) {
+    pass = decryptSecret(stored.password_enc) || '';
+  }
+  if (!pass && managed?.smtp_user?.toLowerCase() === normEmail && managed?.smtp_pass_enc) {
+    pass = decryptSecret(managed.smtp_pass_enc) || '';
+  }
+  if (!pass && settings?.smtp_user?.toLowerCase() === normEmail && settings?.smtp_pass) {
+    pass = settings.smtp_pass;
+  }
+
+  if (!pass) {
+    throw Object.assign(
+      new Error(
+        `No hay contraseña guardada para "${normEmail}". Crea o actualiza su clave desde el panel, o envía el header X-Mailbox-Password.`
+      ),
+      { status: 400, code: 'MAILBOX_PASSWORD_REQUIRED' }
+    );
+  }
+
+  const provider = managed?.provider || stored?.provider || settings?.provider || 'custom';
+  let host = managed?.smtp_host || settings?.smtp_host || `mail.${domain}`;
+  if (provider === 'cpanel' && domain && (!host || host === 'mail')) {
+    host = `mail.${domain}`;
+  }
+  if (provider === 'cpanel' && domain && settings?.domain && settings.domain !== domain && !managed?.smtp_host) {
+    host = `mail.${domain}`;
+  }
+
+  const isInternal = ['mail', 'smtp', 'localhost', '127.0.0.1'].includes(String(host).toLowerCase());
+  return {
+    email: normEmail,
+    domain,
+    host,
+    port: isInternal ? 143 : 993,
+    secure: !isInternal,
+    user: normEmail,
+    pass,
+    rejectUnauthorized: isInternal ? false : !Boolean(cp?.allow_self_signed),
+  };
+}
+
+function buildMailboxImapClient(cfg) {
+  return new ImapFlow({
+    host: cfg.host,
+    port: cfg.port,
+    secure: cfg.secure,
+    auth: { user: cfg.user, pass: cfg.pass },
+    tls: { rejectUnauthorized: cfg.rejectUnauthorized },
+    logger: false,
+    connectionTimeout: 15000,
+    greetingTimeout: 15000,
+    socketTimeout: 25000,
+  });
+}
+
+async function listRealMailboxFolders(email, { passwordOverride = '' } = {}) {
+  const cfg = resolveImapForMailbox(email, { passwordOverride });
+  const client = buildMailboxImapClient(cfg);
+  try {
+    await client.connect();
+    const list = await client.list();
+    return {
+      ok: true,
+      email: cfg.email,
+      folders: list.map((f) => ({
+        path: f.path,
+        name: f.name,
+        specialUse: f.specialUse || null,
+      })),
+    };
+  } catch (err) {
+    throw Object.assign(new Error(`No se pudo conectar por IMAP a ${cfg.email}: ${err.message}`), {
+      status: 502,
+      code: 'IMAP_ERROR',
+    });
+  } finally {
+    try { await client.logout(); } catch {}
+  }
+}
+
+async function listRealMailboxMessages(
+  email,
+  { folder = 'INBOX', limit = 30, unseenOnly = false, passwordOverride = '' } = {}
+) {
+  const cfg = resolveImapForMailbox(email, { passwordOverride });
+  const safeLimit = Math.min(Math.max(1, Number(limit) || 30), 100);
+  const targetFolder = String(folder || 'INBOX').trim() || 'INBOX';
+  const client = buildMailboxImapClient(cfg);
+
+  try {
+    await client.connect();
+    const lock = await client.getMailboxLock(targetFolder);
+    try {
+      const uids = await client.search(unseenOnly ? { seen: false } : { all: true }, { uid: true });
+      const total = uids.length;
+      if (!total) {
+        return { ok: true, email: cfg.email, folder: targetFolder, total: 0, messages: [] };
+      }
+
+      const selected = [...uids].sort((a, b) => b - a).slice(0, safeLimit);
+      const messages = [];
+      for await (const msg of client.fetch(
+        selected,
+        { uid: true, envelope: true, flags: true, internalDate: true, size: true },
+        { uid: true }
+      )) {
+        const env = msg.envelope || {};
+        const fromList = formatImapAddressList(env.from);
+        const toList = formatImapAddressList(env.to);
+        const ccList = formatImapAddressList(env.cc);
+        const flags = msg.flags ? [...msg.flags] : [];
+        messages.push({
+          uid: msg.uid,
+          messageId: env.messageId || null,
+          subject: env.subject || '(Sin asunto)',
+          from: fromList[0] || { name: '', address: '' },
+          to: toList,
+          cc: ccList,
+          date: (env.date || msg.internalDate || new Date()).toISOString(),
+          seen: flags.includes('\\Seen'),
+          flagged: flags.includes('\\Flagged'),
+          size: msg.size || 0,
+        });
+      }
+
+      messages.sort((a, b) => b.uid - a.uid);
+      return {
+        ok: true,
+        email: cfg.email,
+        folder: targetFolder,
+        total,
+        count: messages.length,
+        messages,
+      };
+    } finally {
+      lock.release();
+    }
+  } catch (err) {
+    throw Object.assign(new Error(`No se pudieron leer los correos de ${cfg.email}: ${err.message}`), {
+      status: err.status || 502,
+      code: err.code || 'IMAP_ERROR',
+    });
+  } finally {
+    try { await client.logout(); } catch {}
+  }
+}
+
+async function getRealMailboxMessage(
+  email,
+  uid,
+  { folder = 'INBOX', markSeen = true, includeAttachments = false, passwordOverride = '' } = {}
+) {
+  const numUid = Number(uid);
+  if (!Number.isInteger(numUid) || numUid <= 0) {
+    throw Object.assign(new Error('UID de mensaje inválido'), { status: 400 });
+  }
+  const cfg = resolveImapForMailbox(email, { passwordOverride });
+  const targetFolder = String(folder || 'INBOX').trim() || 'INBOX';
+  const client = buildMailboxImapClient(cfg);
+
+  try {
+    await client.connect();
+    const lock = await client.getMailboxLock(targetFolder);
+    try {
+      const msg = await client.fetchOne(
+        String(numUid),
+        { uid: true, flags: true, internalDate: true, size: true, source: true },
+        { uid: true }
+      );
+      if (!msg || !msg.source) {
+        throw Object.assign(new Error('Correo no encontrado en este buzón'), { status: 404 });
+      }
+
+      const parsed = await simpleParser(msg.source);
+      if (markSeen) {
+        try {
+          await client.messageFlagsAdd(String(numUid), ['\\Seen'], { uid: true });
+        } catch {}
+      }
+
+      const mapAddrObj = (obj) =>
+        (obj?.value || [])
+          .map((a) => ({ name: a.name || '', address: String(a.address || '').toLowerCase() }))
+          .filter((a) => a.address);
+
+      const fromList = mapAddrObj(parsed.from);
+      const attachments = (parsed.attachments || []).map((att) => ({
+        filename: att.filename || 'adjunto',
+        contentType: att.contentType || 'application/octet-stream',
+        size: att.size || (att.content ? att.content.length : 0),
+        cid: att.cid || null,
+        ...(includeAttachments && att.content
+          ? { encoding: 'base64', content: att.content.toString('base64') }
+          : {}),
+      }));
+
+      return {
+        ok: true,
+        email: cfg.email,
+        folder: targetFolder,
+        message: {
+          uid: msg.uid,
+          messageId: parsed.messageId || null,
+          subject: parsed.subject || '(Sin asunto)',
+          from: fromList[0] || { name: '', address: '' },
+          to: mapAddrObj(parsed.to),
+          cc: mapAddrObj(parsed.cc),
+          replyTo: mapAddrObj(parsed.replyTo),
+          date: (parsed.date || msg.internalDate || new Date()).toISOString(),
+          seen: markSeen ? true : Boolean(msg.flags?.has('\\Seen')),
+          size: msg.size || 0,
+          text: parsed.text || '',
+          html: parsed.html || '',
+          attachments,
+        },
+      };
+    } finally {
+      lock.release();
+    }
+  } catch (err) {
+    throw Object.assign(new Error(err.status === 404 ? err.message : `No se pudo abrir el correo #${numUid} de ${cfg.email}: ${err.message}`), {
+      status: err.status || 502,
+      code: err.code || 'IMAP_ERROR',
+    });
+  } finally {
+    try { await client.logout(); } catch {}
+  }
+}
+
 module.exports = {
   resolveImapSettings,
   getImapStatus,
@@ -595,4 +847,7 @@ module.exports = {
   syncInboxNow,
   syncIdleWatchers,
   startInboxWorker,
+  listRealMailboxFolders,
+  listRealMailboxMessages,
+  getRealMailboxMessage,
 };
