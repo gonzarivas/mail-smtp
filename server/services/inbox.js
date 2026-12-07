@@ -117,7 +117,7 @@ function buildMaskedForwardHtml({ alias, origFromName, origFromEmail, origSubjec
   const title = kind === 'mailbox' ? 'Reenvío de buzón' : 'Correo enmascarado';
   const receivedLabel = kind === 'mailbox' ? 'Buzón' : 'Máscara';
   const replyTip = reverseAlias
-    ? `Para contestar <strong>como ${escHtml(email)}</strong> sin mostrar tu correo personal, pulsa <strong>Responder</strong>.`
+    ? `Este mensaje te llegó por reenvío. Si pulsas <strong>Responder</strong>, tu respuesta saldrá <strong>como ${escHtml(email)}</strong> hacia el remitente original (sin mostrar tu correo personal).`
     : `Puedes responder como <strong>${escHtml(email)}</strong> desde el panel de Dispatch.`;
 
   const banner = `
@@ -134,7 +134,7 @@ function buildMaskedForwardHtml({ alias, origFromName, origFromEmail, origSubjec
           <td style="color:#0f172a">${escHtml(label)}</td>
         </tr>` : ''}
         <tr>
-          <td style="color:#64748b;padding:2px 14px 2px 0;white-space:nowrap;vertical-align:top">Quién escribió</td>
+          <td style="color:#64748b;padding:2px 14px 2px 0;white-space:nowrap;vertical-align:top">Remitente original</td>
           <td style="color:#0f172a;word-break:break-word">${escHtml(fromDisplay)}</td>
         </tr>
         <tr>
@@ -159,13 +159,13 @@ function buildMaskedForwardText({ alias, origFromName, origFromEmail, origSubjec
   const title = kind === 'mailbox' ? 'Reenvío de buzón' : 'Correo enmascarado';
   const receivedLabel = kind === 'mailbox' ? 'Buzón' : 'Máscara';
   const replyTip = reverseAlias
-    ? `Para contestar como ${email} sin mostrar tu correo personal, pulsa Responder.`
+    ? `Este mensaje te llegó por reenvío. Si pulsas Responder, tu respuesta saldrá como ${email} hacia el remitente original.`
     : `Puedes responder como ${email} desde el panel de Dispatch.`;
   const header = [
     `--- ${title} ---`,
     `${receivedLabel}: ${email}`,
     ...(label ? [`Etiqueta: ${label}`] : []),
-    `Quién escribió: ${fromDisplay}`,
+    `Remitente original: ${fromDisplay}`,
     `Asunto: ${origSubject || '(Sin asunto)'}`,
     replyTip,
     `------------------------------`,
@@ -407,14 +407,17 @@ async function processIncomingMessage({ uid = null, rawSource, collectorEmail = 
       forward_to: fwdMb.forward_to,
     };
 
-    // Importante: NO enviar el reenvío "From: buzón". Eso hace parecer que
-    // prueba123@ escribió el mensaje original. Igual que las máscaras: From del
-    // dominio/SMTP y Reply-To con reverse-alias para poder contestar como el buzón.
+    // Flujo esperado:
+    // 1) Alguien (p.ej. iCloud) escribe a prueba123@
+    // 2) Aquí reenviamos a grivas@ CON From=prueba123@ (para que no parezca
+    //    un correo "de ti mismo" desde iCloud) + Reply-To reverse-alias
+    // 3) Si grivas pulsa Responder, la respuesta sale como prueba123@ hacia iCloud
     await sendMail({
       to: fwdMb.forward_to,
+      fromEmail: fwdMb.email,
       fromName: fromName
         ? `${fromName} (vía ${localPart})`
-        : `Correo vía ${localPart}`,
+        : localPart,
       subject: fwdSubject,
       html: buildMaskedForwardHtml({
         alias: pseudoAlias,
