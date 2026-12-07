@@ -213,6 +213,61 @@ function toast(message, type = 'success') {
   toast._t = setTimeout(() => el.classList.remove('show'), 3800);
 }
 
+function confirmDialog({
+  title = 'Confirmar',
+  message = '¿Seguro que quieres continuar?',
+  confirmLabel = 'Confirmar',
+  cancelLabel = 'Cancelar',
+  danger = true,
+} = {}) {
+  return new Promise((resolve) => {
+    document.getElementById('ui-confirm-modal')?.remove();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'ui-confirm-modal';
+    overlay.className = 'ui-modal-overlay';
+    overlay.innerHTML = `
+      <div class="ui-modal ${danger ? 'is-danger' : ''}" role="dialog" aria-modal="true" aria-labelledby="ui-confirm-title">
+        <div class="ui-modal-ico">${danger ? ICONS.trash : ICONS.alert}</div>
+        <div class="ui-modal-body">
+          <h3 id="ui-confirm-title">${esc(title)}</h3>
+          <p>${esc(message)}</p>
+        </div>
+        <div class="ui-modal-actions">
+          <button type="button" class="btn btn-secondary" data-ui-confirm="no">${esc(cancelLabel)}</button>
+          <button type="button" class="btn ${danger ? 'btn-danger-solid' : 'btn-primary'}" data-ui-confirm="yes">${esc(confirmLabel)}</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+    requestAnimationFrame(() => overlay.classList.add('is-open'));
+
+    const finish = (ok) => {
+      overlay.classList.remove('is-open');
+      const cleanup = () => {
+        overlay.remove();
+        document.removeEventListener('keydown', onKey);
+        resolve(ok);
+      };
+      overlay.addEventListener('transitionend', cleanup, { once: true });
+      setTimeout(cleanup, 220);
+    };
+
+    const onKey = (e) => {
+      if (e.key === 'Escape') finish(false);
+      if (e.key === 'Enter') finish(true);
+    };
+
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) finish(false);
+    });
+    overlay.querySelector('[data-ui-confirm="no"]')?.addEventListener('click', () => finish(false));
+    overlay.querySelector('[data-ui-confirm="yes"]')?.addEventListener('click', () => finish(true));
+    document.addEventListener('keydown', onKey);
+    overlay.querySelector('[data-ui-confirm="yes"]')?.focus();
+  });
+}
+
 async function copyToClipboard(text, btn, successMsg = 'Copiado al portapapeles') {
   try {
     if (navigator.clipboard && window.isSecureContext) {
@@ -4367,11 +4422,27 @@ function buildUnifiedInboxItems() {
   const kind = h.inboxKindFilter || 'all';
   const addr = (h.inboxAddressFilter || '').trim().toLowerCase();
   const items = [];
+  const aliasEmails = new Set(
+    (h.aliases || []).map((a) => String(a.email || '').toLowerCase()).filter(Boolean)
+  );
+  // Buzones reales legibles por IMAP: su copia en "messages" no debe listarse otra vez como Máscara
+  const readableMailboxes = new Set(
+    (h.mailboxes || [])
+      .filter((m) => m.hasSavedPassword)
+      .map((m) => String(m.email || '').toLowerCase())
+      .filter(Boolean)
+  );
 
   if (kind === 'all' || kind === 'mask') {
     for (const m of h.messages || []) {
       const alias = String(m.alias_email || '').toLowerCase();
       if (addr && alias !== addr) continue;
+      // Solo máscaras reales. Si la dirección es un buzón con IMAP, ya aparece en "Reales".
+      if (!aliasEmails.has(alias)) {
+        if (readableMailboxes.has(alias)) continue;
+        // Sin máscara ni IMAP: omitir restos de reenvío de buzón mal etiquetados
+        if ((h.mailboxes || []).some((mb) => String(mb.email || '').toLowerCase() === alias)) continue;
+      }
       items.push({
         kind: 'mask',
         key: `mask:${m.id}`,
@@ -6917,7 +6988,14 @@ function bindMailboxesHub() {
       const key = btn.dataset.hubDelUnified || '';
       const parsed = parseUnifiedKey(key);
       if (!parsed) return;
-      if (!window.confirm('¿Borrar este correo de la bandeja?')) return;
+      const ok = await confirmDialog({
+        title: 'Borrar correo',
+        message: '¿Borrar este correo de la bandeja? Esta acción no se puede deshacer.',
+        confirmLabel: 'Sí, borrar',
+        cancelLabel: 'Cancelar',
+        danger: true,
+      });
+      if (!ok) return;
       try {
         if (parsed.kind === 'mask') {
           await api(`/api/mailboxes/messages/${parsed.id}`, { method: 'DELETE' });
@@ -7155,7 +7233,14 @@ function bindMailboxesHub() {
       e.stopPropagation();
       const id = Number(btn.dataset.hubDelMsg);
       if (!id) return;
-      if (!window.confirm('¿Borrar este correo de la bandeja?')) return;
+      const ok = await confirmDialog({
+        title: 'Borrar correo',
+        message: '¿Borrar este correo de la bandeja? Esta acción no se puede deshacer.',
+        confirmLabel: 'Sí, borrar',
+        cancelLabel: 'Cancelar',
+        danger: true,
+      });
+      if (!ok) return;
       try {
         await api(`/api/mailboxes/messages/${id}`, { method: 'DELETE' });
         if (state.hub.selectedMsgId === id) {
@@ -7178,7 +7263,14 @@ function bindMailboxesHub() {
       const uid = Number(btn.dataset.hubDelRealMsg);
       const email = btn.dataset.email || state.hub.inboxSource;
       if (!uid || !email) return;
-      if (!window.confirm('¿Borrar este correo del buzón? Esta acción no se puede deshacer.')) return;
+      const ok = await confirmDialog({
+        title: 'Borrar correo',
+        message: '¿Borrar este correo del buzón? Esta acción no se puede deshacer.',
+        confirmLabel: 'Sí, borrar',
+        cancelLabel: 'Cancelar',
+        danger: true,
+      });
+      if (!ok) return;
       try {
         await api(`/api/mailboxes/${encodeURIComponent(email)}/messages/${uid}`, { method: 'DELETE' });
         if (state.hub.realSelectedUid === uid) {

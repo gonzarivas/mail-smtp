@@ -3339,6 +3339,76 @@ table.data-table tbody tr:last-child td {
 }
 
 /* ==========================================================================
+   CONFIRM MODAL
+   ========================================================================== */
+.ui-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 11000;
+  display: grid;
+  place-items: center;
+  padding: 1.25rem;
+  background: rgba(15, 23, 42, 0.48);
+  backdrop-filter: blur(4px);
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+.ui-modal-overlay.is-open {
+  opacity: 1;
+}
+.ui-modal {
+  width: min(420px, 100%);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: var(--shadow-lg);
+  padding: 1.25rem 1.3rem 1.15rem;
+  transform: translateY(10px) scale(0.98);
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.ui-modal-overlay.is-open .ui-modal {
+  transform: translateY(0) scale(1);
+}
+.ui-modal-ico {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: var(--danger-soft, #fef2f2);
+  color: var(--danger, #b91c1c);
+  margin-bottom: 0.85rem;
+}
+.ui-modal-ico .ico {
+  width: 20px;
+  height: 20px;
+}
+.ui-modal:not(.is-danger) .ui-modal-ico {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+.ui-modal-body h3 {
+  margin: 0;
+  font-family: var(--display);
+  font-size: 1.05rem;
+  font-weight: 750;
+  color: var(--ink);
+}
+.ui-modal-body p {
+  margin: 0.4rem 0 0;
+  font-size: 0.86rem;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}
+.ui-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1.15rem;
+  flex-wrap: wrap;
+}
+
+/* ==========================================================================
    TOAST NOTIFICATIONS
    ========================================================================== */
 .toast {

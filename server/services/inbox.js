@@ -104,19 +104,45 @@ function extractRecipientAddresses(parsed) {
   return [...set];
 }
 
+function aliasDisplayParts(alias = {}) {
+  const email = String(alias.email || '').trim();
+  const label = String(alias.label || '').trim();
+  const labelUseful = Boolean(label) && label.toLowerCase() !== email.toLowerCase();
+  return { email, label: labelUseful ? label : '', kind: alias.kind === 'mailbox' ? 'mailbox' : 'mask' };
+}
+
 function buildMaskedForwardHtml({ alias, origFromName, origFromEmail, origSubject, origHtml, origText, reverseAlias }) {
-  const fromDisplay = origFromName ? `${origFromName} <${origFromEmail}>` : origFromEmail;
-  const tagText = alias.label ? `${alias.label} (${alias.email})` : alias.email;
+  const fromDisplay = origFromName ? `${origFromName} <${origFromEmail}>` : (origFromEmail || '—');
+  const { email, label, kind } = aliasDisplayParts(alias);
+  const title = kind === 'mailbox' ? 'Reenvío de buzón' : 'Correo enmascarado';
+  const receivedLabel = kind === 'mailbox' ? 'Buzón' : 'Máscara';
   const replyTip = reverseAlias
-    ? `Para responder <strong>como ${escHtml(alias.email)}</strong> sin revelar tu correo real, simplemente pulsa <strong>Responder</strong>.`
-    : `Puedes responder como <strong>${escHtml(alias.email)}</strong> desde el panel de Dispatch.`;
+    ? `Para contestar <strong>como ${escHtml(email)}</strong> sin mostrar tu correo personal, pulsa <strong>Responder</strong>.`
+    : `Puedes responder como <strong>${escHtml(email)}</strong> desde el panel de Dispatch.`;
 
   const banner = `
-    <div style="font-family:Inter,Segoe UI,Arial,sans-serif;background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:12px 14px;margin:0 0 16px;color:#0f172a;font-size:13px;line-height:1.5">
-      <div style="font-weight:700;color:#1d4ed8;margin-bottom:4px">Recibido en correo enmascarado: ${escHtml(tagText)}</div>
-      <div><strong>Remitente original:</strong> ${escHtml(fromDisplay)}</div>
-      <div><strong>Asunto original:</strong> ${escHtml(origSubject)}</div>
-      <div style="margin-top:4px;color:#475569;font-size:12px">${replyTip}</div>
+    <div style="font-family:Inter,Segoe UI,Arial,sans-serif;background:#eff6ff;border:1px solid #bfdbfe;border-left:4px solid #3b82f6;border-radius:10px;padding:12px 14px;margin:0 0 16px;color:#0f172a;font-size:13px;line-height:1.5">
+      <div style="font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#1d4ed8;margin-bottom:8px">${escHtml(title)}</div>
+      <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:13px">
+        <tr>
+          <td style="color:#64748b;padding:2px 14px 2px 0;white-space:nowrap;vertical-align:top">${escHtml(receivedLabel)}</td>
+          <td style="font-weight:650;color:#0f172a;word-break:break-all">${escHtml(email)}</td>
+        </tr>
+        ${label ? `
+        <tr>
+          <td style="color:#64748b;padding:2px 14px 2px 0;white-space:nowrap;vertical-align:top">Etiqueta</td>
+          <td style="color:#0f172a">${escHtml(label)}</td>
+        </tr>` : ''}
+        <tr>
+          <td style="color:#64748b;padding:2px 14px 2px 0;white-space:nowrap;vertical-align:top">Quién escribió</td>
+          <td style="color:#0f172a;word-break:break-word">${escHtml(fromDisplay)}</td>
+        </tr>
+        <tr>
+          <td style="color:#64748b;padding:2px 14px 2px 0;white-space:nowrap;vertical-align:top">Asunto</td>
+          <td style="color:#0f172a;word-break:break-word">${escHtml(origSubject || '(Sin asunto)')}</td>
+        </tr>
+      </table>
+      <div style="margin-top:10px;padding-top:8px;border-top:1px solid #bfdbfe;color:#475569;font-size:12px">${replyTip}</div>
     </div>
   `;
 
@@ -127,13 +153,22 @@ function buildMaskedForwardHtml({ alias, origFromName, origFromEmail, origSubjec
   return `${banner}${body}`;
 }
 
-function buildMaskedForwardText({ alias, origFromName, origFromEmail, origSubject, origText }) {
-  const fromDisplay = origFromName ? `${origFromName} <${origFromEmail}>` : origFromEmail;
+function buildMaskedForwardText({ alias, origFromName, origFromEmail, origSubject, origText, reverseAlias }) {
+  const fromDisplay = origFromName ? `${origFromName} <${origFromEmail}>` : (origFromEmail || '—');
+  const { email, label, kind } = aliasDisplayParts(alias);
+  const title = kind === 'mailbox' ? 'Reenvío de buzón' : 'Correo enmascarado';
+  const receivedLabel = kind === 'mailbox' ? 'Buzón' : 'Máscara';
+  const replyTip = reverseAlias
+    ? `Para contestar como ${email} sin mostrar tu correo personal, pulsa Responder.`
+    : `Puedes responder como ${email} desde el panel de Dispatch.`;
   const header = [
-    `--- Recibido en máscara: ${alias.label ? `${alias.label} (${alias.email})` : alias.email} ---`,
-    `Remitente original: ${fromDisplay}`,
-    `Asunto original: ${origSubject}`,
-    `------------------------------------------------------`,
+    `--- ${title} ---`,
+    `${receivedLabel}: ${email}`,
+    ...(label ? [`Etiqueta: ${label}`] : []),
+    `Quién escribió: ${fromDisplay}`,
+    `Asunto: ${origSubject || '(Sin asunto)'}`,
+    replyTip,
+    `------------------------------`,
     '',
   ].join('\n');
   return header + (origText || '');
@@ -236,9 +271,10 @@ async function processIncomingMessage({ uid = null, rawSource, collectorEmail = 
     // Forward to real destination preserving all original info + masked Reply-To
     // (X-Dispatch-Relay: 1 prevents any loop even if forward_to === collectorEmail)
     if (matchedAlias.forward_to) {
-      const prefix = matchedAlias.label
-        ? `[${matchedAlias.label} · ${matchedAlias.email}]`
-        : `[${matchedAlias.email}]`;
+      const aliasParts = aliasDisplayParts({ ...matchedAlias, kind: 'mask' });
+      const prefix = aliasParts.label
+        ? `[${aliasParts.label} · ${aliasParts.email}]`
+        : `[${aliasParts.email}]`;
       const fwdSubject = matchedAlias.tag_subject ? `${prefix} ${subject}` : subject;
       const domain = extractDomain(matchedAlias.email);
       const replyToAddr = matchedAlias.reverse_alias
@@ -249,7 +285,7 @@ async function processIncomingMessage({ uid = null, rawSource, collectorEmail = 
         to: matchedAlias.forward_to,
         subject: fwdSubject,
         html: buildMaskedForwardHtml({
-          alias: matchedAlias,
+          alias: { ...matchedAlias, kind: 'mask' },
           origFromName: fromName,
           origFromEmail: fromEmail,
           origSubject: subject,
@@ -258,16 +294,18 @@ async function processIncomingMessage({ uid = null, rawSource, collectorEmail = 
           reverseAlias: matchedAlias.reverse_alias,
         }),
         text: buildMaskedForwardText({
-          alias: matchedAlias,
+          alias: { ...matchedAlias, kind: 'mask' },
           origFromName: fromName,
           origFromEmail: fromEmail,
           origSubject: subject,
           origText: text,
+          reverseAlias: matchedAlias.reverse_alias,
         }),
         replyTo: replyToAddr,
         fromName: (() => {
-          const aliasTag = matchedAlias.label || matchedAlias.email.split('@')[0];
-          return fromName ? `${fromName} (${aliasTag})` : aliasTag;
+          const { email, label } = aliasDisplayParts(matchedAlias);
+          const aliasTag = label || email.split('@')[0] || email;
+          return fromName ? `${fromName} (vía ${aliasTag})` : aliasTag;
         })(),
         attachments: mailAttachments,
         headers: {
@@ -346,14 +384,15 @@ async function processIncomingMessage({ uid = null, rawSource, collectorEmail = 
 
     const pseudoAlias = {
       email: fwdMb.email,
-      label: fwdMb.email,
+      label: '',
+      kind: 'mailbox',
       forward_to: fwdMb.forward_to,
     };
 
     await sendMail({
       to: fwdMb.forward_to,
       fromEmail: fwdMb.email,
-      fromName: fromName ? `${fromName} (vía ${fwdMb.email})` : fwdMb.email,
+      fromName: fromName ? `${fromName} (vía ${localPart})` : localPart,
       subject: fwdSubject,
       html: buildMaskedForwardHtml({
         alias: pseudoAlias,
@@ -370,6 +409,7 @@ async function processIncomingMessage({ uid = null, rawSource, collectorEmail = 
         origFromEmail: fromEmail,
         origSubject: subject,
         origText: text,
+        reverseAlias: useReverse,
       }),
       replyTo: replyToAddr,
       attachments: mailAttachments,
