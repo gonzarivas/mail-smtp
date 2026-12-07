@@ -26,6 +26,7 @@ const {
 const { requireAdmin, generateApiKey, signAdminToken } = require('../middleware/auth');
 const { sendTestWebhook } = require('../services/webhook');
 const { stopAllIdleWatchers } = require('../services/inbox');
+const { resetDmsToEnvMailbox } = require('../services/mailboxes');
 const { resolvePublicUrl } = require('../config');
 const {
   verifySmtp,
@@ -269,13 +270,7 @@ router.post('/factory-reset/confirm', async (req, res) => {
   stopAllIdleWatchers();
 
   if (parsed.data.wipeLocalMailServer) {
-    const mailConfigDir = process.env.MAIL_CONFIG_DIR || '/mail-config';
-    for (const rel of ['postfix-accounts.cf', 'postfix-virtual.cf']) {
-      try {
-        const fp = path.join(mailConfigDir, rel);
-        if (fs.existsSync(fp)) fs.writeFileSync(fp, '', 'utf8');
-      } catch {}
-    }
+    resetDmsToEnvMailbox();
   }
 
   resetAllData();

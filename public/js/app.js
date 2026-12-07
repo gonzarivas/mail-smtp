@@ -49,7 +49,10 @@ const state = {
   lang: 'curl',
   authStyle: 'bearer', // bearer | apikey
   dnsBundle: null,
+  dnsLoading: false,
   logs: [],
+  logsLoading: false,
+  logsLoaded: false,
   logsFilter: 'all', // all | sent | error
   logsQuery: '',
   testResult: null,
@@ -319,6 +322,145 @@ function fromEmailPreview() {
   const domain = cleanDomain(w.domain);
   if (!domain || !w.fromLocalPart) return `${w.fromLocalPart || 'noreply'}@${domain || 'tudominio.com'}`;
   return `${w.fromLocalPart.trim()}@${domain}`;
+}
+
+function renderSkeletonTable(rows = 5, cols = 4) {
+  const widths = ['38%', '22%', '16%', '24%', '18%'];
+  return `
+    <div class="skel-table" aria-busy="true" aria-label="Cargando datos">
+      <div class="skel-table-head">
+        ${Array.from({ length: cols }, (_, i) => `<span class="skel skel-th" style="width:${widths[i % widths.length]}"></span>`).join('')}
+      </div>
+      ${Array.from({ length: rows }, (_, r) => `
+        <div class="skel-table-row">
+          ${Array.from({ length: cols }, (__, c) => `
+            <span class="skel skel-td ${c === cols - 1 ? 'skel-pill' : ''}" style="width:${c === 0 ? (r % 2 === 0 ? '42%' : '34%') : widths[c % widths.length]}"></span>
+          `).join('')}
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+function renderSkeletonInbox() {
+  return `
+    <div class="inbox-split skel-inbox-wrap" aria-busy="true" aria-label="Cargando bandeja">
+      <div class="inbox-list" style="padding:.65rem;display:flex;flex-direction:column;gap:.55rem">
+        ${Array.from({ length: 5 }, (_, i) => `
+          <div class="skel-inbox-item">
+            <div style="display:flex;justify-content:space-between;gap:.5rem">
+              <span class="skel" style="height:12px;width:${i % 2 === 0 ? '48%' : '38%'}"></span>
+              <span class="skel" style="height:10px;width:22%"></span>
+            </div>
+            <span class="skel" style="height:13px;width:${i % 2 === 0 ? '78%' : '64%'}"></span>
+            <span class="skel skel-pill" style="height:18px;width:36%"></span>
+          </div>
+        `).join('')}
+      </div>
+      <div class="inbox-reader" style="padding:1.25rem;display:flex;flex-direction:column;gap:.85rem">
+        <span class="skel" style="height:20px;width:54%"></span>
+        <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:.55rem;padding:.75rem;border:1px solid var(--line);border-radius:var(--radius-sm)">
+          <span class="skel" style="height:12px;width:82%"></span>
+          <span class="skel" style="height:12px;width:70%"></span>
+          <span class="skel" style="height:12px;width:65%"></span>
+          <span class="skel" style="height:12px;width:50%"></span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:.55rem;padding-top:.4rem">
+          <span class="skel" style="height:12px;width:94%"></span>
+          <span class="skel" style="height:12px;width:88%"></span>
+          <span class="skel" style="height:12px;width:76%"></span>
+          <span class="skel" style="height:12px;width:60%"></span>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderSkeletonDns() {
+  return `
+    <div class="skel-stack" aria-busy="true" aria-label="Consultando registros DNS">
+      <div class="skel-box" style="display:flex;align-items:center;justify-content:space-between;gap:1rem">
+        <div style="display:flex;flex-direction:column;gap:.45rem;flex:1">
+          <span class="skel" style="height:16px;width:36%"></span>
+          <span class="skel" style="height:12px;width:64%"></span>
+        </div>
+        <span class="skel skel-pill" style="height:32px;width:96px"></span>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem">
+        ${Array.from({ length: 4 }, () => `
+          <div class="skel-box" style="display:flex;flex-direction:column;gap:.45rem">
+            <span class="skel" style="height:13px;width:45%"></span>
+            <span class="skel" style="height:11px;width:85%"></span>
+          </div>
+        `).join('')}
+      </div>
+      ${renderSkeletonTable(4, 4)}
+    </div>
+  `;
+}
+
+function renderSkeletonHub() {
+  return `
+    <div class="card">
+      <div class="card-header">
+        <div style="flex:1;display:flex;flex-direction:column;gap:.45rem">
+          <span class="skel" style="height:18px;width:240px"></span>
+          <span class="skel" style="height:12px;width:420px;max-width:90%"></span>
+        </div>
+      </div>
+      <div class="card-body">
+        <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.85rem;max-width:760px">
+          <span class="skel" style="height:40px;width:100%"></span>
+          <span class="skel" style="height:40px;width:100%"></span>
+        </div>
+        <span class="skel mt-2" style="height:38px;width:190px;display:block"></span>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header">
+        <span class="skel" style="height:18px;width:210px"></span>
+      </div>
+      ${renderSkeletonTable(4, 4)}
+    </div>
+  `;
+}
+
+function renderSkeletonSmtpGuide(email, standalone = false) {
+  return `
+    <div class="smtp-guide-panel" aria-busy="true" aria-label="Cargando configuración SMTP">
+      <div class="smtp-guide-head">
+        <div>
+          <strong>Configuración SMTP directo (sin usar esta API) · <code>${esc(email || 'activo')}</code></strong>
+          <p>Obteniendo servidor y puertos exactos…</p>
+        </div>
+        ${standalone ? '' : `<button type="button" class="btn btn-secondary btn-sm" data-cp-cancel>${ICONS.x} Cerrar</button>`}
+      </div>
+      <div class="smtp-guide-grid">
+        ${Array.from({ length: 6 }, () => `
+          <div class="smtp-guide-item">
+            <span class="skel" style="height:10px;width:48%"></span>
+            <span class="skel" style="height:16px;width:78%;margin-top:.2rem"></span>
+          </div>
+        `).join('')}
+      </div>
+      <div style="display:flex;gap:.4rem;flex-wrap:wrap">
+        ${Array.from({ length: 6 }, () => `<span class="skel" style="height:28px;width:96px;border-radius:7px"></span>`).join('')}
+      </div>
+      <div class="code-window">
+        <div class="code-window-bar">
+          <span class="skel skel-dark" style="height:12px;width:210px"></span>
+          <span class="skel skel-dark" style="height:24px;width:100px;border-radius:6px"></span>
+        </div>
+        <div style="padding:1rem;display:flex;flex-direction:column;gap:.55rem">
+          <span class="skel skel-dark" style="height:12px;width:62%"></span>
+          <span class="skel skel-dark" style="height:12px;width:48%"></span>
+          <span class="skel skel-dark" style="height:12px;width:74%"></span>
+          <span class="skel skel-dark" style="height:12px;width:55%"></span>
+          <span class="skel skel-dark" style="height:12px;width:68%"></span>
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 function renderBrand(subtitle = 'SMTP Mail API') {
@@ -3285,7 +3427,7 @@ function renderPortalSection(o, s) {
           <button type="button" class="btn btn-secondary btn-sm" data-action="reload-dns">${ICONS.refresh} Comprobar ahora</button>
         </div>
         <div class="card-body">
-          ${check ? renderDnsStatusCards(check) : `
+          ${state.dnsLoading && !check ? renderSkeletonDns() : check ? renderDnsStatusCards(check) : `
             <div class="callout info mb-2">
               <div class="callout-ico">${ICONS.info}</div>
               <div class="callout-body">
@@ -3487,12 +3629,7 @@ function renderPortalSection(o, s) {
           </div>
         </div>
 
-        ${cm.loading ? `
-          <div class="empty-state">
-            <div class="boot-spinner"></div>
-            <p>Cargando buzones desde cPanel…</p>
-          </div>
-        ` : filteredEmails.length ? `
+        ${cm.loading ? renderSkeletonTable(5, 4) : filteredEmails.length ? `
           <div class="table-wrap">
             <table class="data-table cpanel-mail-table">
               <thead>
@@ -3641,7 +3778,7 @@ function renderPortalSection(o, s) {
         </div>
 
         <div id="logs-table-container">
-          ${renderLogsTable(filtered, allLogs.length)}
+          ${state.logsLoading && !state.logsLoaded ? renderSkeletonTable(6, 5) : renderLogsTable(filtered, allLogs.length)}
         </div>
       </div>
     `;
@@ -4336,6 +4473,10 @@ function renderMailboxesHub(o, s) {
   const activeDomain = s.domain || defaultDomain;
   const domainLockedAddon = `<span class="domain-locked-addon">${esc(activeDomain)}</span><input type="hidden" id="al-domain" name="domain" value="${esc(activeDomain)}" />`;
 
+  if (h.loading && !h.loaded) {
+    return `${subNav}${renderSkeletonHub()}`;
+  }
+
   let body = '';
 
   /* --- SUBTAB 1: MASKED ALIASES --- */
@@ -4494,12 +4635,7 @@ function renderMailboxesHub(o, s) {
             </div>
           </div>
 
-          ${h.realInboxLoading ? `
-            <div class="empty-state">
-              <div class="boot-spinner"></div>
-              <p>Conectando por IMAP a <code>${esc(h.inboxSource)}</code>…</p>
-            </div>
-          ` : mbMsgs.length ? `
+          ${h.realInboxLoading ? renderSkeletonInbox() : mbMsgs.length ? `
             <div class="inbox-split">
               <div class="inbox-list">
                 ${mbMsgs.map((m) => `
@@ -5135,10 +5271,7 @@ function renderDashboard() {
     `;
   }).join('');
 
-  app.innerHTML = `
-    <div class="portal-layout fade-in">
-      <!-- Desktop Sidebar -->
-      <aside class="portal-sidebar" aria-label="Navegación principal">
+  const sidebarInnerHtml = `
         <div class="sidebar-brand">
           ${renderBrand('SMTP Mail API')}
         </div>
@@ -5205,12 +5338,9 @@ function renderDashboard() {
             ${ICONS.logout} Cerrar sesión
           </button>
         </div>
-      </aside>
+  `;
 
-      <!-- Main Workspace -->
-      <div class="portal-main">
-        <!-- Mobile Header & Nav -->
-        <div class="mobile-header">
+  const mobileHeaderInnerHtml = `
           ${renderBrand('SMTP Mail API')}
           <div class="mobile-header-right">
             ${managedDomains.length ? `
@@ -5222,13 +5352,9 @@ function renderDashboard() {
             ` : ''}
             <button type="button" class="btn btn-secondary btn-sm" data-action="logout">${ICONS.logout}</button>
           </div>
-        </div>
-        <nav class="mobile-nav" aria-label="Navegación móvil">
-          ${navButtons}
-        </nav>
+  `;
 
-        <!-- Workspace Header -->
-        <header class="portal-topbar">
+  const topbarInnerHtml = `
           <div class="portal-topbar-left">
             <div class="portal-topbar-title">
               <h1>${esc(activeNav.title)}</h1>
@@ -5238,10 +5364,9 @@ function renderDashboard() {
           <div class="portal-topbar-right">
             <span class="badge badge-ok"><span class="badge-dot"></span>Operativo</span>
           </div>
-        </header>
+  `;
 
-        <!-- Workspace Content -->
-        <main class="portal-content">
+  const mainInnerHtml = `
           <section class="kpi-grid" aria-label="Resumen de infraestructura">
             <div class="kpi-card">
               <div class="kpi-ico">${ICONS.mail}</div>
@@ -5280,10 +5405,38 @@ function renderDashboard() {
           ` : ''}
 
           ${renderPortalSection(o, s)}
-        </main>
-      </div>
-    </div>
   `;
+
+  const existingShell = app.querySelector('.portal-layout');
+  if (existingShell) {
+    const sidebarEl = existingShell.querySelector('.portal-sidebar');
+    const prevSidebarScroll = sidebarEl ? sidebarEl.scrollTop : 0;
+    const mobileHeaderEl = existingShell.querySelector('.mobile-header');
+    const mobileNavEl = existingShell.querySelector('.mobile-nav');
+    const topbarEl = existingShell.querySelector('.portal-topbar');
+    const contentEl = existingShell.querySelector('.portal-content');
+
+    if (sidebarEl) {
+      sidebarEl.innerHTML = sidebarInnerHtml;
+      sidebarEl.scrollTop = prevSidebarScroll;
+    }
+    if (mobileHeaderEl) mobileHeaderEl.innerHTML = mobileHeaderInnerHtml;
+    if (mobileNavEl) mobileNavEl.innerHTML = navButtons;
+    if (topbarEl) topbarEl.innerHTML = topbarInnerHtml;
+    if (contentEl) contentEl.innerHTML = mainInnerHtml;
+  } else {
+    app.innerHTML = `
+      <div class="portal-layout">
+        <aside class="portal-sidebar" aria-label="Navegación principal">${sidebarInnerHtml}</aside>
+        <div class="portal-main">
+          <div class="mobile-header">${mobileHeaderInnerHtml}</div>
+          <nav class="mobile-nav" aria-label="Navegación móvil">${navButtons}</nav>
+          <header class="portal-topbar">${topbarInnerHtml}</header>
+          <main class="portal-content">${mainInnerHtml}</main>
+        </div>
+      </div>
+    `;
+  }
 
   bindDashboard();
 }
@@ -5303,10 +5456,12 @@ function bindDashboard() {
   app.querySelectorAll('[data-tab]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const nextTab = btn.dataset.tab;
+      if (nextTab === state.dashTab && nextTab !== 'settings') return;
       state.dashTab = nextTab;
       state.confirmRevokeId = null;
       state.cpanelMail.rowAction = null;
       if (nextTab === 'dns') {
+        if (!state.dnsBundle) state.dnsLoading = true;
         renderDashboard();
         if (!state.dnsBundle) {
           await loadDns({ silent: true });
@@ -5320,13 +5475,21 @@ function bindDashboard() {
         renderDashboard();
         return;
       }
-      if (nextTab === 'logs') await loadLogs();
+      if (nextTab === 'logs') {
+        if (!state.logsLoaded) state.logsLoading = true;
+        renderDashboard();
+        await loadLogs();
+        renderDashboard();
+        return;
+      }
       if (nextTab === 'mailboxes') {
+        if (!state.hub.loaded) state.hub.loading = true;
         renderDashboard();
         await loadMailboxesHub();
         return;
       }
       if (nextTab === 'cpanel' && state.overview?.cpanel?.connected && !state.cpanelMail.loaded) {
+        state.cpanelMail.loading = true;
         renderDashboard();
         await loadCpanelMail();
         return;
@@ -7176,10 +7339,13 @@ async function switchWorkspaceDomain(domain, btn = null) {
 }
 
 async function loadDns({ silent = false } = {}) {
+  state.dnsLoading = true;
   try {
     state.dnsBundle = await api('/api/admin/dns');
   } catch (err) {
     if (!silent) toast(err.message, 'error');
+  } finally {
+    state.dnsLoading = false;
   }
 }
 
@@ -7336,21 +7502,7 @@ function renderDirectSmtpPanel(email, cm, { standalone = false } = {}) {
   const isLoadedForThis = sg.email === email && sg.data && !sg.loading;
 
   if (!isLoadedForThis) {
-    return `
-      <div class="smtp-guide-panel">
-        <div class="smtp-guide-head">
-          <div>
-            <strong>Configuración SMTP directo (sin usar esta API) · <code>${esc(email || 'activo')}</code></strong>
-            <p>Consultando puertos y servidor exactos…</p>
-          </div>
-          ${standalone ? '' : `<button type="button" class="btn btn-secondary btn-sm" data-cp-cancel>${ICONS.x} Cerrar</button>`}
-        </div>
-        <div style="display:flex;align-items:center;gap:.65rem;padding:.5rem 0;color:var(--muted);font-size:.82rem">
-          <div class="boot-spinner" style="width:18px;height:18px;border-width:2px;margin:0"></div>
-          Obteniendo parámetros de conexión…
-        </div>
-      </div>
-    `;
+    return renderSkeletonSmtpGuide(email, standalone);
   }
 
   const cfg = sg.data;
@@ -7502,11 +7654,15 @@ async function loadInboxMessages() {
 }
 
 async function loadLogs() {
+  state.logsLoading = true;
   try {
     const data = await api('/api/mail/logs');
     state.logs = data.logs || [];
+    state.logsLoaded = true;
   } catch (err) {
     toast(err.message, 'error');
+  } finally {
+    state.logsLoading = false;
   }
 }
 

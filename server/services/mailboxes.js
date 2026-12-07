@@ -945,8 +945,53 @@ async function checkInboundMxStatus(domain) {
   }
 }
 
+/**
+ * Garantiza que el buzón base del despliegue (SMTP_USER / SMTP_PASS de Coolify)
+ * exista en docker-mailserver. Si falta, lo recrea con la clave del entorno.
+ */
+function ensureEnvMailboxInDms() {
+  try {
+    const user = String(process.env.SMTP_USER || '').trim().toLowerCase();
+    const pass = String(process.env.SMTP_PASS || process.env.MAIL_PASS || '');
+    if (!user || !user.includes('@') || !pass) return false;
+    if (!canUseDmsFiles()) return false;
+    if (readDmsAccounts().some((a) => a.email === user)) return false;
+    writeDmsAccount(user, generateDmsPasswordHash(pass));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Restablece Postfix al estado inicial del despliegue: elimina cuentas y alias
+ * adicionales pero CONSERVA el buzón base del entorno para que el Wizard pueda autenticar.
+ */
+function resetDmsToEnvMailbox() {
+  const { dir, accountsFile, virtualFile } = dmsPaths();
+  if (!dir || !fs.existsSync(dir)) return false;
+  const envUser = String(process.env.SMTP_USER || '').trim().toLowerCase();
+  let keepLine = '';
+  try {
+    if (envUser && fs.existsSync(accountsFile)) {
+      keepLine =
+        fs.readFileSync(accountsFile, 'utf8')
+          .split(/\r?\n/)
+          .find((l) => l.trim().toLowerCase().startsWith(`${envUser}|`)) || '';
+    }
+  } catch {}
+  try {
+    fs.writeFileSync(accountsFile, keepLine ? `${keepLine.trim()}\n` : '', 'utf8');
+    if (virtualFile) fs.writeFileSync(virtualFile, '', 'utf8');
+  } catch {}
+  ensureEnvMailboxInDms();
+  return true;
+}
+
 module.exports = {
   getActiveProvider,
+  ensureEnvMailboxInDms,
+  resetDmsToEnvMailbox,
   getSavedCpanelCreds,
   getCollectorEmail,
   getAvailableDomains,

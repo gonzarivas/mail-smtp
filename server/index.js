@@ -60,6 +60,7 @@ const adminRoutes = require('./routes/admin');
 const mailboxesRoutes = require('./routes/mailboxes');
 const domainsRoutes = require('./routes/domains');
 const { startInboxWorker } = require('./services/inbox');
+const { ensureEnvMailboxInDms } = require('./services/mailboxes');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -151,6 +152,9 @@ app.use((err, _req, res, _next) => {
 });
 
 runAutoBootstrap().finally(() => {
+  if (ensureEnvMailboxInDms()) {
+    console.log('Buzón base del entorno restaurado en docker-mailserver (autorreparación).');
+  }
   startInboxWorker();
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`SMTP Mail API escuchando en puerto ${PORT}`);
