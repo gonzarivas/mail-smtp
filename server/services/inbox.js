@@ -21,6 +21,7 @@ const {
 } = require('../db');
 const { sendMail, extractDomain } = require('./mail');
 const { getActiveProvider } = require('./mailboxes');
+const { dispatchIncomingWebhook } = require('./webhook');
 
 let syncInFlight = false;
 let pollTimer = null;
@@ -277,6 +278,18 @@ async function processIncomingMessage({ uid = null, rawSource, collectorEmail = 
       });
     }
 
+    dispatchIncomingWebhook('alias.received', {
+      id: stored.id,
+      aliasEmail: matchedAlias.email,
+      forwardedTo: matchedAlias.forward_to || null,
+      fromEmail,
+      fromName,
+      subject,
+      textSnippet: text.slice(0, 500),
+      attachmentsCount: attachmentMeta.length,
+      receivedAt: stored.created_at,
+    });
+
     return { action: 'alias-forwarded', id: stored.id, alias: matchedAlias.email, forwardedTo: matchedAlias.forward_to };
   }
 
@@ -345,6 +358,18 @@ async function processIncomingMessage({ uid = null, rawSource, collectorEmail = 
       },
     });
 
+    dispatchIncomingWebhook('mailbox.forwarded', {
+      id: stored.id,
+      mailbox: fwdMb.email,
+      forwardedTo: fwdMb.forward_to,
+      fromEmail,
+      fromName,
+      subject,
+      textSnippet: text.slice(0, 500),
+      attachmentsCount: attachmentMeta.length,
+      receivedAt: stored.created_at,
+    });
+
     return {
       action: 'mailbox-forwarded',
       id: stored.id,
@@ -369,6 +394,17 @@ async function processIncomingMessage({ uid = null, rawSource, collectorEmail = 
     messageId,
     references,
     forwardedTo: null,
+  });
+
+  dispatchIncomingWebhook('collector.received', {
+    id: stored.id,
+    toEmail: primaryTo,
+    fromEmail,
+    fromName,
+    subject,
+    textSnippet: text.slice(0, 500),
+    attachmentsCount: attachmentMeta.length,
+    receivedAt: stored.created_at,
   });
 
   return { action: 'inbox-stored', id: stored.id, to: primaryTo };
@@ -947,6 +983,103 @@ async function getRealMailboxMessage(
   }
 }
 
+async function replyToRealMailboxMessage(
+  email,
+  uid,
+  {
+    folder = 'INBOX',
+    text = '',
+    html = '',
+    subject = '',
+    fromName = '',
+    cc = undefined,
+    bcc = undefined,
+    attachments = undefined,
+    passwordOverride = '',
+  } = {}
+) {
+  const numUid = Number(uid);
+  if (!Number.isInteger(numUid) || numUid <= 0) {
+    throw Object.assign(new Error('UID de mensaje inválido'), { status: 400 });
+  }
+  if (!String(text || '').trim() && !String(html || '').trim()) {
+    throw Object.assign(new Error('Escribe una respuesta en text o html'), { status: 400 });
+  }
+
+  const cfg = resolveImapForMailbox(email, { passwordOverride });
+  const targetFolder = String(folder || 'INBOX').trim() || 'INBOX';
+  const client = buildMailboxImapClient(cfg);
+
+  let origParsed = null;
+  try {
+    await client.connect();
+    const lock = await client.getMailboxLock(targetFolder);
+    try {
+      const msg = await client.fetchOne(
+        String(numUid),
+        { uid: true, source: true },
+        { uid: true }
+      );
+      if (!msg || !msg.source) {
+        throw Object.assign(new Error('Correo original no encontrado en este buzón'), { status: 404 });
+      }
+      origParsed = await simpleParser(msg.source);
+      try {
+        await client.messageFlagsAdd(String(numUid), ['\\Seen', '\\Answered'], { uid: true });
+      } catch {}
+    } finally {
+      lock.release();
+    }
+  } catch (err) {
+    throw Object.assign(
+      new Error(err.status === 404 ? err.message : `No se pudo leer el correo original #${numUid}: ${err.message}`),
+      { status: err.status || 502, code: err.code || 'IMAP_ERROR' }
+    );
+  } finally {
+    try { await client.logout(); } catch {}
+  }
+
+  const replyToAddr = origParsed.replyTo?.value?.[0]?.address || origParsed.from?.value?.[0]?.address || '';
+  const targetTo = String(replyToAddr || '').trim().toLowerCase();
+  if (!targetTo || !targetTo.includes('@')) {
+    throw Object.assign(new Error('El correo original no tiene dirección remitente válida para responder'), { status: 400 });
+  }
+
+  const origSubj = String(origParsed.subject || '(Sin asunto)');
+  const replySubject =
+    String(subject || '').trim() ||
+    (origSubj.toLowerCase().startsWith('re:') ? origSubj : `Re: ${origSubj}`);
+
+  const origMsgId = String(origParsed.messageId || '').trim();
+  const refsRaw = origParsed.references;
+  const origRefs = Array.isArray(refsRaw) ? refsRaw.join(' ') : String(refsRaw || '');
+  const references = [origRefs, origMsgId].filter(Boolean).join(' ').trim();
+
+  const sent = await sendMail({
+    to: targetTo,
+    cc: cc || undefined,
+    bcc: bcc || undefined,
+    fromEmail: cfg.email,
+    fromName: String(fromName || '').trim() || cfg.email.split('@')[0],
+    subject: replySubject,
+    text: text || undefined,
+    html: html || undefined,
+    inReplyTo: origMsgId || undefined,
+    references: references || undefined,
+    attachments: Array.isArray(attachments) && attachments.length ? attachments : undefined,
+    ...(passwordOverride ? { authOverride: { smtp_user: cfg.user, smtp_pass: cfg.pass } } : {}),
+  });
+
+  return {
+    ok: true,
+    email: cfg.email,
+    uid: numUid,
+    to: targetTo,
+    subject: replySubject,
+    messageId: sent.messageId || null,
+  };
+}
+
 module.exports = {
   resolveImapSettings,
   getImapStatus,
@@ -958,4 +1091,5 @@ module.exports = {
   listRealMailboxFolders,
   listRealMailboxMessages,
   getRealMailboxMessage,
+  replyToRealMailboxMessage,
 };

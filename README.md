@@ -13,8 +13,10 @@ API REST + panel de administración para enviar correos transaccionales, gestion
 - **Correos enmascarados (aliases)**: creación individual con reenvío identificado, bandeja unificada y respuesta enmascarada (Reverse Alias).
 - **Multi-dominio / Ambientes**: agrega, cambia y elimina dominios con generación automática de claves DKIM (en Coolify) o sincronización de dominios base/addon (en cPanel).
 - **Subdominio exclusivo de API**: separa `https://tudominio.com` (panel web) de `https://api.tudominio.com` (solo responde `/api/*`).
-- **API Keys recuperables**: las claves se guardan cifradas en reposo (AES-256-GCM) con botones **Ver / Ocultar / Copiar / Revocar** desde el panel.
-- **Backup y Migración portable (`.json`)**: exporta e importa buzones reales (con sus contraseñas) y máscaras para migrar entre servidores.
+- **API Keys recuperables con permisos (Scopes)**: claves cifradas en reposo (AES-256-GCM) con botones **Ver / Ocultar / Copiar / Revocar** y alcances **`Acceso completo` (`full`)** o **`Solo envío` (`send_only`)**.
+- **Webhooks de correos entrantes (HMAC-SHA256)**: envía un `POST` instantáneo a tu backend cuando llega un correo (`alias.received`, `mailbox.forwarded`, `collector.received`), firmado en el header `X-Correo-Signature`.
+- **Seguridad del panel**: protección anti fuerza bruta en `POST /api/auth/login` y cambio de correo/contraseña del administrador desde **Configuración**.
+- **Backup y Migración portable (`.json`)**: exporta e importa buzones reales (con sus contraseñas y reglas de Forwarding/Reverse Alias) y máscaras para migrar entre servidores.
 
 ---
 
@@ -84,6 +86,7 @@ Todas las rutas aceptan `Authorization: Bearer sm_...` o `X-API-Key: sm_...`.
 | `GET` | `/api/mailboxes/:email/folders` | Lista carpetas IMAP (`INBOX`, `Sent`, `Junk`, etc.) |
 | `GET` | `/api/mailboxes/:email/messages` | Lista correos recibidos en el buzón (`?folder=INBOX&limit=30&unseen=false`) |
 | `GET` | `/api/mailboxes/:email/messages/:uid` | Abre un correo completo (`?folder=INBOX&markSeen=true&includeAttachments=false`) |
+| `POST` | `/api/mailboxes/:email/messages/:uid/reply` | Responde un correo del buzón manteniendo `In-Reply-To` y `References` |
 | `PATCH` | `/api/mailboxes/:email/forwarding` | Activa/edita/desactiva Forwarding + Reverse Alias en un buzón |
 | `POST` | `/api/mailboxes/forwarding/bulk` | Activa o desactiva Forwarding en múltiples buzones a la vez |
 

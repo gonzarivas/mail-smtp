@@ -90,6 +90,12 @@ function requireAdminOrApiKey(req, res, next) {
     if (!row) {
       return res.status(401).json({ error: 'API key inválida o revocada' });
     }
+    if (row.scope === 'send_only') {
+      return res.status(403).json({
+        error: 'Esta API key tiene permiso de solo envío (send_only) y no puede acceder a buzones ni configuración.',
+        code: 'INSUFFICIENT_SCOPE',
+      });
+    }
     touchApiKey(row.id);
     req.apiKey = row;
     req.authVia = 'api';

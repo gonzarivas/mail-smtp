@@ -696,6 +696,10 @@ async function exportMigrationBackup({ includePasswords = true } = {}) {
       user: m.user,
       domain: m.domain,
       quota: m.quota ?? 500,
+      forwardTo: st?.forward_to || '',
+      forwardActive: Boolean(st?.forward_active && st?.forward_to),
+      forwardTagSubject: st?.forward_tag_subject !== false,
+      forwardReverseAlias: st?.forward_reverse_alias !== false,
       ...(decryptedPass ? { password: decryptedPass } : {}),
       ...(dmsHash ? { dmsHash } : {}),
     };
@@ -746,6 +750,10 @@ async function restoreMigrationBackup(backup, { recreateOnServer = true, targetD
     const dom = overrideDomain || extractDomain(mb.domain || mb.email);
     if (!local || !dom) continue;
     const fullEmail = `${local}@${dom}`;
+    const fwdTo = String(mb.forwardTo || '').trim().toLowerCase();
+    const fwdActive = mb.forwardActive !== undefined ? Boolean(mb.forwardActive && fwdTo) : Boolean(fwdTo);
+    const fwdTag = mb.forwardTagSubject !== undefined ? Boolean(mb.forwardTagSubject) : true;
+    const fwdRev = mb.forwardReverseAlias !== undefined ? Boolean(mb.forwardReverseAlias) : true;
 
     if (existingSet.has(fullEmail)) {
       upsertStoredMailbox({
@@ -756,6 +764,10 @@ async function restoreMigrationBackup(backup, { recreateOnServer = true, targetD
         provider,
         password: mb.password || null,
         dmsHash: mb.dmsHash || null,
+        forwardTo: fwdTo,
+        forwardActive: fwdActive,
+        forwardTagSubject: fwdTag,
+        forwardReverseAlias: fwdRev,
       });
       report.mailboxesSkipped++;
       continue;
@@ -773,6 +785,10 @@ async function restoreMigrationBackup(backup, { recreateOnServer = true, targetD
             quota: mb.quota ?? 500,
             provider,
             dmsHash: mb.dmsHash,
+            forwardTo: fwdTo,
+            forwardActive: false, // requires plaintext password for IMAP forwarding
+            forwardTagSubject: fwdTag,
+            forwardReverseAlias: fwdRev,
           });
         } else {
           const pw = mb.password || fallbackPassword;
@@ -786,7 +802,13 @@ async function restoreMigrationBackup(backup, { recreateOnServer = true, targetD
             password: pw,
             quota: mb.quota ?? 500,
             useAsSmtp: false,
+            forwardTo: fwdTo,
+            tagSubject: fwdTag,
+            reverseAlias: fwdRev,
           });
+          if (fwdTo && !fwdActive) {
+            updateMailboxForwarding({ email: fullEmail, active: false });
+          }
         }
       } else {
         upsertStoredMailbox({
@@ -797,6 +819,10 @@ async function restoreMigrationBackup(backup, { recreateOnServer = true, targetD
           provider,
           password: mb.password || null,
           dmsHash: mb.dmsHash || null,
+          forwardTo: fwdTo,
+          forwardActive: fwdActive,
+          forwardTagSubject: fwdTag,
+          forwardReverseAlias: fwdRev,
         });
       }
       report.mailboxesCreated++;

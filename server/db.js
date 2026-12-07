@@ -16,6 +16,7 @@ function defaultState() {
     settings: null,
     cpanel: null,
     imapConfig: null,
+    webhook: null,
     domains: [],
     mailboxes: [],
     aliases: [],
@@ -615,8 +616,8 @@ function load() {
       from_name: String(fromName || ''),
       to_email: String(toEmail || '').toLowerCase(),
       subject: String(subject || '(Sin asunto)'),
-      text: String(text || ''),
-      html: String(html || ''),
+      text: String(text || '').slice(0, 100_000),
+      html: String(html || '').slice(0, 250_000),
       attachments: Array.isArray(attachments) ? attachments : [],
       message_id: String(messageId || ''),
       references: String(references || ''),
@@ -684,20 +685,96 @@ function load() {
     return state.users.find((u) => u.email === email) || null;
   }
 
+  function findUserById(id) {
+    const num = Number(id);
+    return state.users.find((u) => u.id === num) || state.users[0] || null;
+  }
+
+  function updateUserCredentials(id, { email, passwordHash } = {}) {
+    const u = findUserById(id);
+    if (!u) return null;
+    if (email) {
+      const norm = String(email).trim().toLowerCase();
+      const conflict = state.users.find((other) => other.id !== u.id && other.email === norm);
+      if (conflict) throw new Error('Ya existe otro usuario con ese correo');
+      u.email = norm;
+    }
+    if (passwordHash) {
+      u.password_hash = passwordHash;
+    }
+    u.updated_at = new Date().toISOString();
+    persist();
+    return { id: u.id, email: u.email, created_at: u.created_at };
+  }
+
   function getAdminUser() {
     if (!state.users.length) return null;
     const u = state.users[0];
     return { id: u.id, email: u.email, created_at: u.created_at };
   }
 
-  function createApiKey(name, keyHash, keyPrefix, rawKey = '') {
+  function getWebhookConfig({ includeSecret = false } = {}) {
+    const w = state.webhook;
+    if (!w) {
+      return {
+        url: '',
+        enabled: false,
+        events: ['alias.received', 'mailbox.forwarded', 'collector.received'],
+        hasSecret: false,
+        ...(includeSecret ? { secret: '' } : {}),
+        updatedAt: null,
+      };
+    }
+    const secret = w.secret_enc ? decryptSecret(w.secret_enc) : '';
+    return {
+      url: w.url || '',
+      enabled: Boolean(w.enabled && w.url),
+      events: Array.isArray(w.events) && w.events.length
+        ? w.events
+        : ['alias.received', 'mailbox.forwarded', 'collector.received'],
+      hasSecret: Boolean(secret),
+      ...(includeSecret ? { secret } : {}),
+      updatedAt: w.updated_at || null,
+    };
+  }
+
+  function saveWebhookConfig({ url, enabled, secret, events } = {}) {
+    const prev = state.webhook || {};
+    const cleanUrl = url !== undefined ? String(url || '').trim() : (prev.url || '');
+    let nextSecretEnc = prev.secret_enc || null;
+    if (secret !== undefined && secret !== null) {
+      const s = String(secret).trim();
+      if (s) nextSecretEnc = encryptSecret(s);
+    } else if (!nextSecretEnc) {
+      nextSecretEnc = encryptSecret(`whsec_${crypto.randomBytes(20).toString('hex')}`);
+    }
+    const nextEvents = Array.isArray(events) && events.length
+      ? events
+      : (prev.events || ['alias.received', 'mailbox.forwarded', 'collector.received']);
+
+    state.webhook = {
+      url: cleanUrl,
+      enabled: enabled !== undefined ? Boolean(enabled && cleanUrl) : Boolean(cleanUrl),
+      secret_enc: nextSecretEnc,
+      events: nextEvents,
+      updated_at: new Date().toISOString(),
+    };
+    persist();
+    return getWebhookConfig({ includeSecret: false });
+  }
+
+  const lastTouchPersistMap = new Map();
+
+  function createApiKey(name, keyHash, keyPrefix, rawKey = '', scope = 'full') {
     const keyEnc = rawKey ? encryptSecret(rawKey) : null;
+    const validScope = scope === 'send_only' ? 'send_only' : 'full';
     const row = {
       id: state.sequences.apiKeys++,
       name,
       key_hash: keyHash,
       key_enc: keyEnc,
       key_prefix: keyPrefix,
+      scope: validScope,
       created_at: new Date().toISOString(),
       last_used_at: null,
       revoked: 0,
@@ -708,6 +785,7 @@ function load() {
       id: row.id,
       name: row.name,
       key_prefix: row.key_prefix,
+      scope: row.scope,
       created_at: row.created_at,
       last_used_at: row.last_used_at,
       revoked: row.revoked,
@@ -720,6 +798,7 @@ function load() {
       .sort((a, b) => b.id - a.id)
       .map(({ key_hash, key_enc, ...rest }) => ({
         ...rest,
+        scope: rest.scope || 'full',
         can_reveal: Boolean(key_enc) && !rest.revoked,
       }));
   }
@@ -738,7 +817,12 @@ function load() {
     const row = state.apiKeys.find((k) => k.id === id);
     if (row) {
       row.last_used_at = new Date().toISOString();
-      persist();
+      const nowMs = Date.now();
+      const lastPersisted = lastTouchPersistMap.get(id) || 0;
+      if (nowMs - lastPersisted >= 60_000) {
+        lastTouchPersistMap.set(id, nowMs);
+        persist();
+      }
     }
   }
 
@@ -814,7 +898,11 @@ function load() {
     deleteInboxMessage,
     createUser,
     findUserByEmail,
+    findUserById,
+    updateUserCredentials,
     getAdminUser,
+    getWebhookConfig,
+    saveWebhookConfig,
     createApiKey,
     listApiKeys,
     revealApiKey,

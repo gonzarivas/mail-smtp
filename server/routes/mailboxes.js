@@ -32,6 +32,7 @@ const {
   listRealMailboxFolders,
   listRealMailboxMessages,
   getRealMailboxMessage,
+  replyToRealMailboxMessage,
 } = require('../services/inbox');
 
 const router = express.Router();
@@ -258,6 +259,7 @@ router.post('/restore', async (req, res) => {
       targetDomain: body.targetDomain || '',
       fallbackPassword: body.fallbackPassword || '',
     });
+    syncIdleWatchers();
     res.json({ ok: true, report });
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -353,6 +355,37 @@ router.get('/:email/messages/:uid', async (req, res) => {
       folder,
       markSeen,
       includeAttachments,
+      passwordOverride,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message, code: err.code || null });
+  }
+});
+
+router.post('/:email/messages/:uid/reply', async (req, res) => {
+  const emailListOpt = z.union([z.string().email(), z.array(z.string().email()).min(1)]).optional();
+  const schema = z.object({
+    folder: z.string().max(120).optional().default('INBOX'),
+    text: z.string().optional(),
+    html: z.string().optional(),
+    subject: z.string().max(200).optional(),
+    fromName: z.string().max(120).optional(),
+    cc: emailListOpt,
+    bcc: emailListOpt,
+  }).refine((d) => Boolean(d.text?.trim() || d.html?.trim()), {
+    message: 'Escribe una respuesta en text o html',
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Escribe el contenido de la respuesta (text o html)' });
+  }
+  try {
+    const email = decodeURIComponent(req.params.email);
+    const uid = Number(req.params.uid);
+    const passwordOverride = String(req.headers['x-mailbox-password'] || '');
+    const result = await replyToRealMailboxMessage(email, uid, {
+      ...parsed.data,
       passwordOverride,
     });
     res.json(result);

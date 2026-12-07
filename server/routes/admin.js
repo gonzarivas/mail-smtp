@@ -1,6 +1,11 @@
 const express = require('express');
+const bcrypt = require('bcryptjs');
 const { z } = require('zod');
 const {
+  findUserById,
+  updateUserCredentials,
+  getWebhookConfig,
+  saveWebhookConfig,
   listApiKeys,
   createApiKey,
   revealApiKey,
@@ -14,7 +19,8 @@ const {
   saveCpanelConfig,
   clearCpanelConfig,
 } = require('../db');
-const { requireAdmin, generateApiKey } = require('../middleware/auth');
+const { requireAdmin, generateApiKey, signAdminToken } = require('../middleware/auth');
+const { sendTestWebhook } = require('../services/webhook');
 const { resolvePublicUrl } = require('../config');
 const {
   verifySmtp,
@@ -152,9 +158,91 @@ router.get('/overview', (req, res) => {
       : null,
     domains: managedDomains,
     cpanel: publicCpanelStatus(),
+    webhook: getWebhookConfig(),
     apiKeys: keys,
     publicUrl: apiUrl || resolvePublicUrl() || `${req.protocol}://${req.get('host')}`,
   });
+});
+
+router.post('/account', async (req, res) => {
+  const schema = z.object({
+    currentPassword: z.string().min(1),
+    email: z.string().email().optional(),
+    newPassword: z.string().min(8).optional().or(z.literal('')),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Verifica tu contraseña actual, email válido o nueva contraseña (mín. 8 caracteres)' });
+  }
+  const user = findUserById(req.admin?.sub);
+  if (!user) {
+    return res.status(404).json({ error: 'Usuario administrador no encontrado' });
+  }
+  const ok = await bcrypt.compare(parsed.data.currentPassword, user.password_hash);
+  if (!ok) {
+    return res.status(401).json({ error: 'La contraseña actual es incorrecta' });
+  }
+
+  const nextEmail = parsed.data.email ? parsed.data.email.trim().toLowerCase() : user.email;
+  const nextHash = parsed.data.newPassword ? await bcrypt.hash(parsed.data.newPassword, 12) : null;
+  try {
+    const updated = updateUserCredentials(user.id, {
+      email: nextEmail,
+      passwordHash: nextHash,
+    });
+    const token = signAdminToken(updated);
+    res.cookie('admin_token', token, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: Boolean(req.secure),
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
+    res.json({ ok: true, admin: { id: updated.id, email: updated.email }, token });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.get('/webhook', (_req, res) => {
+  res.json({ webhook: getWebhookConfig() });
+});
+
+router.post('/webhook', (req, res) => {
+  const schema = z.object({
+    url: z.string().max(500).optional().default(''),
+    enabled: z.boolean().optional(),
+    secret: z.string().max(200).optional(),
+    events: z.array(z.enum(['alias.received', 'mailbox.forwarded', 'collector.received'])).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Parámetros de Webhook inválidos' });
+  }
+  const cleanUrl = parsed.data.url.trim();
+  if (cleanUrl && !/^https?:\/\//i.test(cleanUrl)) {
+    return res.status(400).json({ error: 'La URL del Webhook debe comenzar con https:// o http://' });
+  }
+  const saved = saveWebhookConfig({
+    url: cleanUrl,
+    enabled: parsed.data.enabled,
+    secret: parsed.data.secret,
+    events: parsed.data.events,
+  });
+  res.json({ ok: true, webhook: saved });
+});
+
+router.post('/webhook/reveal-secret', (_req, res) => {
+  const cfg = getWebhookConfig({ includeSecret: true });
+  res.json({ ok: true, secret: cfg.secret || '' });
+});
+
+router.post('/webhook/test', async (req, res) => {
+  try {
+    const result = await sendTestWebhook({ urlOverride: req.body?.url || '' });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
 });
 
 router.post('/mode', (req, res) => {
@@ -208,14 +296,15 @@ router.get('/api-keys', (_req, res) => {
 router.post('/api-keys', (req, res) => {
   const schema = z.object({
     name: z.string().min(1).max(80).default('Nueva clave'),
+    scope: z.enum(['full', 'send_only']).optional().default('full'),
   });
   const parsed = schema.safeParse(req.body || {});
   if (!parsed.success) {
-    return res.status(400).json({ error: 'Nombre inválido' });
+    return res.status(400).json({ error: 'Nombre o permiso inválido' });
   }
 
   const generated = generateApiKey();
-  const row = createApiKey(parsed.data.name, generated.hash, generated.prefix, generated.raw);
+  const row = createApiKey(parsed.data.name, generated.hash, generated.prefix, generated.raw, parsed.data.scope);
   res.json({
     apiKey: generated.raw,
     record: row,

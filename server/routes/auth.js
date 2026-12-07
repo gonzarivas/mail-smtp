@@ -1,4 +1,5 @@
 const express = require('express');
+const rateLimit = require('express-rate-limit');
 const bcrypt = require('bcryptjs');
 const { z } = require('zod');
 const { findUserByEmail, isSetupComplete } = require('../db');
@@ -6,7 +7,16 @@ const { signAdminToken, requireAdmin } = require('../middleware/auth');
 
 const router = express.Router();
 
-router.post('/login', async (req, res) => {
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  skipSuccessfulRequests: true,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Demasiados intentos fallidos de inicio de sesión. Intenta nuevamente en 15 minutos.' },
+});
+
+router.post('/login', loginLimiter, async (req, res) => {
   if (!isSetupComplete()) {
     return res.status(400).json({ error: 'Completa primero la configuración inicial' });
   }

@@ -56,6 +56,9 @@ const state = {
   confirmRevokeId: null,
   revealedKeys: {},
   keyNameDraft: '',
+  keyScopeDraft: 'full',
+  webhookSecretRevealed: '',
+  webhookTestResult: null,
   settingsMode: null, // coolify | cpanel | custom
   settingsVerify: null,
   cpanel: {
@@ -94,6 +97,11 @@ const state = {
     selectedMsgId: null,
     selectedMsg: null,
     inboxFilterAlias: '',
+    inboxSource: 'collector', // 'collector' | '<real-mailbox-email>'
+    realInboxLoading: false,
+    realInboxMessages: [],
+    realSelectedUid: null,
+    realSelectedMsg: null,
     rowAction: null, // { kind: 'alias-del' | 'mb-pw' | 'mb-del' | 'mb-fwd', email }
     selectedMailboxes: [],
     bulkForwardTo: '',
@@ -729,6 +737,34 @@ function getApiOperations() {
         { name: 'folder', type: 'query', req: 'Opcional', reqKind: 'neutral', desc: 'Carpeta IMAP (default: INBOX).' },
         { name: 'markSeen', type: 'query', req: 'Opcional', reqKind: 'neutral', desc: 'Marca el correo como leído al abrirlo (default: true).' },
         { name: 'includeAttachments', type: 'query', req: 'Opcional', reqKind: 'neutral', desc: 'Si es true, incluye el contenido base64 de cada adjunto.' },
+      ],
+    },
+    {
+      id: 'reply-mailbox-message',
+      group: 'Buzones y Backup',
+      label: 'Responder desde buzón',
+      method: 'POST',
+      path: `/api/mailboxes/pepito@${dom}/messages/42/reply`,
+      description: 'Responde un correo recibido en un buzón real saliendo desde ese mismo buzón y manteniendo el hilo original (In-Reply-To / References).',
+      payload: {
+        text: 'Hola, recibimos tu mensaje y ya quedó procesado.',
+        html: '<p>Hola, recibimos tu mensaje y ya quedó procesado.</p>',
+      },
+      response: {
+        ok: true,
+        email: `pepito@${dom}`,
+        uid: 42,
+        to: 'cliente@gmail.com',
+        subject: 'Re: Confirmación de pedido',
+        messageId: `<reply-42@${dom}>`,
+      },
+      fields: [
+        { name: ':email', type: 'path', req: 'Requerido', reqKind: 'info', desc: 'Correo del buzón real.' },
+        { name: ':uid', type: 'path', req: 'Requerido', reqKind: 'info', desc: 'UID del mensaje original a responder.' },
+        { name: 'text', type: 'string', req: 'text o html', reqKind: 'neutral', desc: 'Texto plano de la respuesta.' },
+        { name: 'html', type: 'string', req: 'text o html', reqKind: 'neutral', desc: 'Contenido HTML de la respuesta.' },
+        { name: 'cc / bcc', type: 'string | string[]', req: 'Opcional', reqKind: 'neutral', desc: 'Destinatarios adicionales en copia o copia oculta.' },
+        { name: 'folder', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Carpeta IMAP donde está el correo original (default: INBOX).' },
       ],
     },
     {
@@ -3130,6 +3166,10 @@ function renderPortalSection(o, s) {
           </div>
           <form id="new-key-form" class="inline-create-form">
             <input name="name" type="text" maxlength="80" value="${esc(state.keyNameDraft)}" placeholder="Nombre (ej. Backend Prod)" />
+            <select name="scope" aria-label="Permiso de la clave" style="min-height:36px;padding:.35rem .6rem;border:1px solid var(--line);border-radius:8px;background:var(--surface);font-size:.8rem;color:var(--ink)">
+              <option value="full" ${state.keyScopeDraft !== 'send_only' ? 'selected' : ''}>Acceso completo</option>
+              <option value="send_only" ${state.keyScopeDraft === 'send_only' ? 'selected' : ''}>Solo envío</option>
+            </select>
             <button id="new-key-submit" class="btn btn-primary btn-sm" type="submit">${ICONS.plus} Nueva clave</button>
           </form>
         </div>
@@ -3141,6 +3181,7 @@ function renderPortalSection(o, s) {
                 <tr>
                   <th>Nombre</th>
                   <th>Clave / Prefijo</th>
+                  <th>Permiso</th>
                   <th>Estado</th>
                   <th>Creada</th>
                   <th>Último uso</th>
@@ -3150,6 +3191,7 @@ function renderPortalSection(o, s) {
               <tbody>
                 ${keys.map((k) => {
                   const revealed = state.revealedKeys[k.id] || '';
+                  const isSendOnly = k.scope === 'send_only';
                   return `
                   <tr>
                     <td><strong style="color:var(--ink)">${esc(k.name)}</strong></td>
@@ -3157,6 +3199,11 @@ function renderPortalSection(o, s) {
                       ${revealed
                         ? `<code class="key-revealed-code">${esc(revealed)}</code>`
                         : `<code>${esc(k.key_prefix)}…</code>`}
+                    </td>
+                    <td>
+                      ${isSendOnly
+                        ? '<span class="badge badge-neutral" title="Solo puede enviar correos (/api/mail/send)">Solo envío</span>'
+                        : '<span class="badge badge-info" title="Acceso completo (envío, buzones, máscaras y dominios)">Completa</span>'}
                     </td>
                     <td>
                       ${k.revoked
@@ -4003,6 +4050,119 @@ function renderPortalSection(o, s) {
           </div>
         </div>
       `}
+
+      ${(() => {
+        const wh = o.webhook || { url: '', enabled: false, events: ['alias.received', 'mailbox.forwarded', 'collector.received'], hasSecret: false };
+        const evSet = new Set(wh.events || []);
+        return `
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Webhook de correos entrantes (HMAC-SHA256)</h2>
+                <p>Recibe un <code>POST</code> instantáneo en tu backend cada vez que llega un correo nuevo, firmado con <code>X-Correo-Signature</code>.</p>
+              </div>
+              ${wh.enabled
+                ? '<span class="badge badge-ok"><span class="badge-dot"></span>Activo</span>'
+                : '<span class="badge badge-neutral">Inactivo</span>'}
+            </div>
+            <div class="card-body">
+              <form id="webhook-form" style="max-width:720px">
+                <div class="field">
+                  <label for="wh-url">URL destino del Webhook</label>
+                  <input id="wh-url" name="url" type="url" value="${esc(wh.url || '')}" placeholder="https://tu-backend.com/api/webhooks/correo" />
+                </div>
+
+                <div class="field">
+                  <label>Secreto de firma HMAC (<code>X-Correo-Signature</code>)</label>
+                  <div class="form-grid-2">
+                    <input name="secret" type="password" autocomplete="new-password" placeholder="${wh.hasSecret ? 'Dejar vacío para conservar el actual (o escribe uno nuevo)' : 'Se generará uno automático al guardar'}" />
+                    <div class="actions" style="align-items:center">
+                      ${wh.hasSecret ? `
+                        ${state.webhookSecretRevealed
+                          ? `<code class="key-revealed-code">${esc(state.webhookSecretRevealed)}</code>
+                             <button type="button" class="btn btn-secondary btn-sm" data-action="wh-hide-secret">${ICONS.eyeOff} Ocultar</button>
+                             <button type="button" class="btn btn-secondary btn-sm" data-action="wh-copy-secret">${ICONS.copy} Copiar</button>`
+                          : `<button type="button" class="btn btn-secondary btn-sm" data-action="wh-reveal-secret">${ICONS.eye} Ver secreto actual</button>`}
+                      ` : '<span class="field-hint">El secreto se crea automáticamente al guardar.</span>'}
+                    </div>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label>Eventos que disparan el Webhook</label>
+                  <div class="actions" style="gap:1rem;flex-wrap:wrap">
+                    <label class="bulk-fwd-chk"><input type="checkbox" name="ev_alias" ${evSet.has('alias.received') ? 'checked' : ''} /> Máscaras (<code>alias.received</code>)</label>
+                    <label class="bulk-fwd-chk"><input type="checkbox" name="ev_fwd" ${evSet.has('mailbox.forwarded') ? 'checked' : ''} /> Forwarding de buzones (<code>mailbox.forwarded</code>)</label>
+                    <label class="bulk-fwd-chk"><input type="checkbox" name="ev_col" ${evSet.has('collector.received') ? 'checked' : ''} /> Colector directo (<code>collector.received</code>)</label>
+                  </div>
+                </div>
+
+                <div class="toggle-list mb-2">
+                  <label class="toggle-row" for="wh-enabled">
+                    <span class="toggle-info">
+                      <strong>Activar envío automático de Webhooks</strong>
+                      <span>Envía el evento en segundo plano con timeout de 8s sin retrasar la recepción IMAP.</span>
+                    </span>
+                    <span class="switch">
+                      <input type="checkbox" id="wh-enabled" name="enabled" ${wh.enabled ? 'checked' : ''} />
+                      <span class="switch-track"></span>
+                    </span>
+                  </label>
+                </div>
+
+                ${state.webhookTestResult ? `
+                  <div class="callout ${state.webhookTestResult.ok ? 'ok' : 'danger'} mb-2">
+                    <div class="callout-ico">${state.webhookTestResult.ok ? ICONS.checkCircle : ICONS.alert}</div>
+                    <div class="callout-body">
+                      <h3>${state.webhookTestResult.ok ? `Respuesta HTTP ${state.webhookTestResult.status}` : 'Error en prueba de Webhook'}</h3>
+                      <p>${esc(state.webhookTestResult.message)}</p>
+                    </div>
+                  </div>
+                ` : ''}
+
+                <div class="actions">
+                  <button type="button" id="webhook-test-btn" class="btn btn-soft btn-sm">${ICONS.send} Probar Webhook</button>
+                  <button type="submit" id="webhook-save-btn" class="btn btn-primary btn-sm">${ICONS.check} Guardar Webhook</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        `;
+      })()}
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Cuenta del Administrador del Panel</h2>
+            <p>Actualiza el correo o la contraseña con los que inicias sesión en este dashboard.</p>
+          </div>
+        </div>
+        <div class="card-body">
+          <form id="admin-account-form" style="max-width:720px">
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="adm-email">Correo del administrador</label>
+                <input id="adm-email" name="email" type="email" required value="${esc(o.admin?.email || state.admin?.email || '')}" />
+              </div>
+              <div class="field">
+                <label for="adm-curr-pw">Contraseña actual <span class="field-tag">Requerida</span></label>
+                <div class="input-wrap">
+                  <input id="adm-curr-pw" name="currentPassword" type="password" required autocomplete="current-password" placeholder="Confirma tu clave actual" />
+                  <button type="button" class="input-eye" data-toggle-pw="adm-curr-pw" aria-label="Mostrar contraseña">${ICONS.eye}</button>
+                </div>
+              </div>
+            </div>
+            <div class="field" style="max-width:350px">
+              <label for="adm-new-pw">Nueva contraseña <span class="field-tag">Opcional · mín. 8</span></label>
+              <div class="input-wrap">
+                <input id="adm-new-pw" name="newPassword" type="password" minlength="8" autocomplete="new-password" placeholder="Dejar vacío para mantener la actual" />
+                <button type="button" class="input-eye" data-toggle-pw="adm-new-pw" aria-label="Mostrar contraseña">${ICONS.eye}</button>
+              </div>
+            </div>
+            <button id="admin-account-submit" type="submit" class="btn btn-primary btn-sm">${ICONS.check} Actualizar credenciales</button>
+          </form>
+        </div>
+      </div>
     `;
   }
 
@@ -4209,32 +4369,135 @@ function renderMailboxesHub(o, s) {
     `;
   }
 
-  /* --- SUBTAB 2: INBOX & MASKED REPLY --- */
+  /* --- SUBTAB 2: INBOX & MASKED / REAL MAILBOX REPLY --- */
   if (h.subTab === 'inbox') {
     const imap = h.imap || {};
-    const filteredMsgs = h.inboxFilterAlias
-      ? h.messages.filter((m) => m.alias_email === h.inboxFilterAlias)
-      : h.messages;
-    const sel = h.selectedMsg;
+    const readableMailboxes = (h.mailboxes || []).filter((m) => m.hasSavedPassword);
+    const isRealMb = Boolean(h.inboxSource && h.inboxSource !== 'collector');
 
-    body = `
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2>Bandeja de entrada unificada</h2>
-            <p>
-              IMAP: <code>${esc(imap.host || '—')}:${esc(imap.port || '')}</code> (${esc(imap.user || '—')})
-              ${imap.lastSyncAt ? ` · Última sincronización: ${esc(formatDate(imap.lastSyncAt))}` : ''}
-            </p>
+    if (isRealMb) {
+      const mbMsgs = h.realInboxMessages || [];
+      const rSel = h.realSelectedMsg;
+      body = `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Bandeja de buzón real · <code>${esc(h.inboxSource)}</code></h2>
+              <p>Lectura directa por IMAP en tiempo real. Haz clic en un mensaje para abrirlo y responder como <code>${esc(h.inboxSource)}</code>.</p>
+            </div>
+            <div class="actions">
+              <select id="hub-inbox-source" style="min-height:32px;padding:.25rem .6rem;border:1px solid var(--line);border-radius:7px;background:var(--surface);font-size:.78rem;font-weight:600">
+                <option value="collector">Colector / Máscaras unificadas</option>
+                ${readableMailboxes.map((m) => `<option value="${esc(m.email)}" ${h.inboxSource === m.email ? 'selected' : ''}>Buzón: ${esc(m.email)}</option>`).join('')}
+              </select>
+              <button type="button" class="btn btn-primary btn-sm" data-action="hub-reload-real-inbox">${ICONS.refresh} Actualizar bandeja</button>
+            </div>
           </div>
-          <div class="actions">
-            <select id="hub-inbox-filter" style="min-height:32px;padding:.25rem .6rem;border:1px solid var(--line);border-radius:7px;background:var(--surface);font-size:.78rem">
-              <option value="">Todas las direcciones</option>
-              ${h.aliases.map((a) => `<option value="${esc(a.email)}" ${h.inboxFilterAlias === a.email ? 'selected' : ''}>${esc(a.email)}</option>`).join('')}
-            </select>
-            <button type="button" class="btn btn-primary btn-sm" data-action="hub-sync-imap">${ICONS.refresh} Sincronizar ahora</button>
-          </div>
+
+          ${h.realInboxLoading ? `
+            <div class="empty-state">
+              <div class="boot-spinner"></div>
+              <p>Conectando por IMAP a <code>${esc(h.inboxSource)}</code>…</p>
+            </div>
+          ` : mbMsgs.length ? `
+            <div class="inbox-split">
+              <div class="inbox-list">
+                ${mbMsgs.map((m) => `
+                  <button type="button" class="inbox-row ${h.realSelectedUid === m.uid ? 'active' : ''}" data-hub-open-real-msg="${m.uid}">
+                    <div class="inbox-row-top">
+                      <span class="inbox-row-sender">
+                        ${!m.seen ? '<span class="unread-dot"></span>' : ''}
+                        ${esc(m.from?.name || m.from?.address || 'Desconocido')}
+                      </span>
+                      <span class="inbox-row-time">${esc(formatDate(m.date))}</span>
+                    </div>
+                    <div class="inbox-row-subject">${esc(m.subject)}</div>
+                    <div class="inbox-row-meta">
+                      <span class="alias-chip">UID #${m.uid}</span>
+                      <span style="font-size:.7rem;color:var(--muted)">${Math.max(1, Math.round((m.size || 0) / 1024))} KB</span>
+                    </div>
+                  </button>
+                `).join('')}
+              </div>
+              <div class="inbox-reader">
+                ${rSel ? `
+                  <div class="inbox-reader-head">
+                    <h3>${esc(rSel.subject)}</h3>
+                    <div class="inbox-meta-grid">
+                      <div><span>De:</span><code>${esc(rSel.from?.name ? `${rSel.from.name} <${rSel.from.address}>` : (rSel.from?.address || '—'))}</code></div>
+                      <div><span>Para:</span><code>${esc((rSel.to || []).map((t) => t.address).join(', ') || h.inboxSource)}</code></div>
+                      ${rSel.cc?.length ? `<div><span>CC:</span><code>${esc(rSel.cc.map((c) => c.address).join(', '))}</code></div>` : ''}
+                      <div><span>Fecha:</span>${esc(formatDate(rSel.date))}</div>
+                    </div>
+                    ${rSel.attachments?.length ? `
+                      <div class="actions mt-1">
+                        ${rSel.attachments.map((att) => `<span class="badge badge-neutral">${esc(att.filename)} (${Math.max(1, Math.round((att.size || 0) / 1024))} KB)</span>`).join('')}
+                      </div>
+                    ` : ''}
+                  </div>
+
+                  ${rSel.html
+                    ? `<iframe class="inbox-body-frame" sandbox="" srcdoc="${esc(rSel.html)}" title="Contenido del correo"></iframe>`
+                    : `<pre class="inbox-body-text">${esc(rSel.text || '(Sin contenido de texto)')}</pre>`}
+
+                  <form id="hub-real-reply-form" class="reply-composer" data-uid="${rSel.uid}" data-email="${esc(h.inboxSource)}">
+                    <div class="reply-composer-head">
+                      ${ICONS.reply}
+                      <span>Responder desde <code>${esc(h.inboxSource)}</code> hacia <code>${esc(rSel.replyTo?.[0]?.address || rSel.from?.address || '')}</code></span>
+                    </div>
+                    <textarea name="text" required placeholder="Escribe tu respuesta aquí…"></textarea>
+                    <div class="actions mt-2">
+                      <button id="hub-real-reply-submit" type="submit" class="btn btn-primary btn-sm">${ICONS.send} Enviar respuesta</button>
+                    </div>
+                  </form>
+                ` : `
+                  <div class="empty-state">
+                    <div class="empty-state-ico">${ICONS.mail}</div>
+                    <h3>Selecciona un correo</h3>
+                    <p>Haz clic en cualquier mensaje de la izquierda para leerlo completo y responder desde <code>${esc(h.inboxSource)}</code>.</p>
+                  </div>
+                `}
+              </div>
+            </div>
+          ` : `
+            <div class="empty-state">
+              <div class="empty-state-ico">${ICONS.inbox}</div>
+              <h3>Bandeja vacía en <code>${esc(h.inboxSource)}</code></h3>
+              <p>Aún no hay mensajes en INBOX para este buzón.</p>
+            </div>
+          `}
         </div>
+      `;
+    } else {
+      const filteredMsgs = h.inboxFilterAlias
+        ? h.messages.filter((m) => m.alias_email === h.inboxFilterAlias)
+        : h.messages;
+      const sel = h.selectedMsg;
+
+      body = `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Bandeja de entrada unificada</h2>
+              <p>
+                IMAP: <code>${esc(imap.host || '—')}:${esc(imap.port || '')}</code> (${esc(imap.user || '—')})
+                ${imap.lastSyncAt ? ` · Última sincronización: ${esc(formatDate(imap.lastSyncAt))}` : ''}
+              </p>
+            </div>
+            <div class="actions">
+              ${readableMailboxes.length ? `
+                <select id="hub-inbox-source" style="min-height:32px;padding:.25rem .6rem;border:1px solid var(--line);border-radius:7px;background:var(--surface);font-size:.78rem;font-weight:600">
+                  <option value="collector" selected>Colector / Máscaras unificadas</option>
+                  ${readableMailboxes.map((m) => `<option value="${esc(m.email)}">Buzón: ${esc(m.email)}</option>`).join('')}
+                </select>
+              ` : ''}
+              <select id="hub-inbox-filter" style="min-height:32px;padding:.25rem .6rem;border:1px solid var(--line);border-radius:7px;background:var(--surface);font-size:.78rem">
+                <option value="">Todas las direcciones</option>
+                ${h.aliases.map((a) => `<option value="${esc(a.email)}" ${h.inboxFilterAlias === a.email ? 'selected' : ''}>${esc(a.email)}</option>`).join('')}
+              </select>
+              <button type="button" class="btn btn-primary btn-sm" data-action="hub-sync-imap">${ICONS.refresh} Sincronizar ahora</button>
+            </div>
+          </div>
 
         ${imap.lastError ? `
           <div style="padding:.85rem 1.25rem;border-bottom:1px solid var(--line)">
@@ -4336,6 +4599,7 @@ function renderMailboxesHub(o, s) {
         `}
       </div>
     `;
+    }
   }
 
   /* --- SUBTAB 3: REAL MAILBOXES --- */
@@ -4513,6 +4777,7 @@ function renderMailboxesHub(o, s) {
                       </td>
                       <td class="cpanel-actions-cell" style="text-align:right">
                         <div class="confirm-inline">
+                          ${m.hasSavedPassword ? `<button type="button" class="btn btn-secondary btn-sm" data-open-mb-inbox="${esc(m.email)}" title="Abrir y leer bandeja IMAP de este buzón">Bandeja</button>` : ''}
                           <button type="button" class="btn btn-soft btn-sm" data-hub-row="mb-fwd" data-email="${esc(m.email)}" title="Editar destino y opciones de reenvío">Forwarding</button>
                           <button type="button" class="btn btn-secondary btn-sm" data-hub-row="mb-pw" data-email="${esc(m.email)}">Clave</button>
                           <button type="button" class="btn btn-danger btn-sm" data-hub-row="mb-del" data-email="${esc(m.email)}">Eliminar</button>
@@ -5048,6 +5313,7 @@ function bindDashboard() {
     e.preventDefault();
     const fd = new FormData(keyForm);
     const customName = String(fd.get('name') || '').trim();
+    const scope = String(fd.get('scope') || 'full');
     const submitBtn = document.getElementById('new-key-submit');
     setBtnLoading(submitBtn, true, 'Creando…');
     try {
@@ -5055,11 +5321,13 @@ function bindDashboard() {
         method: 'POST',
         body: JSON.stringify({
           name: customName || `Clave ${formatDate(new Date().toISOString())}`,
+          scope,
         }),
       });
       state.apiKeyOnce = data.apiKey;
       localStorage.setItem('api_key_once', data.apiKey);
       state.keyNameDraft = '';
+      state.keyScopeDraft = 'full';
       await refreshOverview();
       toast('Nueva API key creada');
       renderDashboard();
@@ -5714,6 +5982,117 @@ function bindDashboard() {
     }
   });
 
+  // Webhook Settings & Test
+  app.querySelector('[data-action="wh-reveal-secret"]')?.addEventListener('click', async (e) => {
+    setBtnLoading(e.currentTarget, true, 'Mostrando…');
+    try {
+      const res = await api('/api/admin/webhook/reveal-secret', { method: 'POST', body: '{}' });
+      state.webhookSecretRevealed = res.secret || '';
+      renderDashboard();
+    } catch (err) {
+      setBtnLoading(e.currentTarget, false);
+      toast(err.message, 'error');
+    }
+  });
+
+  app.querySelector('[data-action="wh-hide-secret"]')?.addEventListener('click', () => {
+    state.webhookSecretRevealed = '';
+    renderDashboard();
+  });
+
+  app.querySelector('[data-action="wh-copy-secret"]')?.addEventListener('click', () => {
+    if (state.webhookSecretRevealed) {
+      copyText(state.webhookSecretRevealed, 'Secreto HMAC copiado');
+    }
+  });
+
+  document.getElementById('webhook-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const fd = new FormData(form);
+    const url = String(fd.get('url') || '').trim();
+    const secret = String(fd.get('secret') || '').trim();
+    const enabled = Boolean(document.getElementById('wh-enabled')?.checked);
+    const events = [];
+    if (form.querySelector('input[name="ev_alias"]')?.checked) events.push('alias.received');
+    if (form.querySelector('input[name="ev_fwd"]')?.checked) events.push('mailbox.forwarded');
+    if (form.querySelector('input[name="ev_col"]')?.checked) events.push('collector.received');
+
+    const btn = document.getElementById('webhook-save-btn');
+    setBtnLoading(btn, true, 'Guardando…');
+    try {
+      const res = await api('/api/admin/webhook', {
+        method: 'POST',
+        body: JSON.stringify({
+          url,
+          enabled,
+          ...(secret ? { secret } : {}),
+          events,
+        }),
+      });
+      if (state.overview) state.overview.webhook = res.webhook;
+      state.webhookSecretRevealed = '';
+      toast('Configuración de Webhook guardada');
+      renderDashboard();
+    } catch (err) {
+      setBtnLoading(btn, false);
+      toast(err.message, 'error');
+    }
+  });
+
+  document.getElementById('webhook-test-btn')?.addEventListener('click', async (e) => {
+    const url = String(document.getElementById('wh-url')?.value || '').trim();
+    const btn = e.currentTarget;
+    setBtnLoading(btn, true, 'Enviando prueba…');
+    try {
+      const res = await api('/api/admin/webhook/test', {
+        method: 'POST',
+        body: JSON.stringify({ url }),
+      });
+      state.webhookTestResult = {
+        ok: Boolean(res.ok),
+        status: res.status,
+        message: res.ok
+          ? `El servidor destino respondió correctamente (${res.status}).`
+          : `El servidor destino devolvió estado ${res.status}: ${res.responsePreview || 'sin cuerpo'}`,
+      };
+      toast(res.ok ? 'Webhook de prueba recibido (2xx)' : `Respuesta HTTP ${res.status}`, res.ok ? 'info' : 'error');
+      renderDashboard();
+    } catch (err) {
+      state.webhookTestResult = { ok: false, status: 0, message: err.message };
+      toast(err.message, 'error');
+      renderDashboard();
+    }
+  });
+
+  // Admin Account Credentials Update
+  document.getElementById('admin-account-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const email = String(fd.get('email') || '').trim();
+    const currentPassword = String(fd.get('currentPassword') || '');
+    const newPassword = String(fd.get('newPassword') || '');
+    const btn = document.getElementById('admin-account-submit');
+    setBtnLoading(btn, true, 'Actualizando…');
+    try {
+      const res = await api('/api/admin/account', {
+        method: 'POST',
+        body: JSON.stringify({ email, currentPassword, newPassword }),
+      });
+      if (res.token) {
+        state.token = res.token;
+        localStorage.setItem('admin_token', res.token);
+      }
+      state.admin = res.admin;
+      if (state.overview) state.overview.admin = res.admin;
+      toast('Credenciales del administrador actualizadas');
+      renderDashboard();
+    } catch (err) {
+      setBtnLoading(btn, false);
+      toast(err.message, 'error');
+    }
+  });
+
   // Live autofill when typing cPanel email in Settings
   const setUserInput = document.getElementById('set-user');
   if (setUserInput && activeProvider() === 'cpanel') {
@@ -6061,6 +6440,75 @@ function bindMailboxesHub() {
         renderDashboard();
       }
     });
+  });
+
+  // Inbox source switcher (collector vs real mailbox)
+  document.getElementById('hub-inbox-source')?.addEventListener('change', async (e) => {
+    const val = e.target.value || 'collector';
+    state.hub.inboxSource = val;
+    state.hub.realSelectedUid = null;
+    state.hub.realSelectedMsg = null;
+    if (val === 'collector') {
+      renderDashboard();
+      await loadInboxMessages();
+    } else {
+      await loadRealMailboxInbox(val);
+    }
+  });
+
+  app.querySelector('[data-action="hub-reload-real-inbox"]')?.addEventListener('click', async (e) => {
+    setBtnLoading(e.currentTarget, true, 'Cargando…');
+    await loadRealMailboxInbox(state.hub.inboxSource);
+  });
+
+  app.querySelectorAll('[data-open-mb-inbox]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const em = btn.dataset.openMbInbox;
+      state.hub.subTab = 'inbox';
+      state.hub.inboxSource = em;
+      state.hub.realSelectedUid = null;
+      state.hub.realSelectedMsg = null;
+      await loadRealMailboxInbox(em);
+    });
+  });
+
+  app.querySelectorAll('[data-hub-open-real-msg]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const uid = Number(btn.dataset.hubOpenRealMsg);
+      const em = state.hub.inboxSource;
+      state.hub.realSelectedUid = uid;
+      try {
+        const data = await api(`/api/mailboxes/${encodeURIComponent(em)}/messages/${uid}`);
+        state.hub.realSelectedMsg = data.message;
+        const row = state.hub.realInboxMessages.find((m) => m.uid === uid);
+        if (row) row.seen = true;
+        renderDashboard();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+  });
+
+  document.getElementById('hub-real-reply-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const em = e.target.dataset.email;
+    const uid = Number(e.target.dataset.uid);
+    const text = String(new FormData(e.target).get('text') || '').trim();
+    if (!text) return;
+    const btn = document.getElementById('hub-real-reply-submit');
+    setBtnLoading(btn, true, 'Enviando…');
+    try {
+      const res = await api(`/api/mailboxes/${encodeURIComponent(em)}/messages/${uid}/reply`, {
+        method: 'POST',
+        body: JSON.stringify({ text }),
+      });
+      e.target.reset();
+      setBtnLoading(btn, false);
+      toast(`Respuesta enviada desde ${em} a ${res.to}`);
+    } catch (err) {
+      setBtnLoading(btn, false);
+      toast(err.message, 'error');
+    }
   });
 
   // Inbox filter & sync
@@ -6823,6 +7271,21 @@ async function loadMailboxesHub() {
     toast(err.message, 'error');
   } finally {
     state.hub.loading = false;
+    renderDashboard();
+  }
+}
+
+async function loadRealMailboxInbox(email) {
+  if (!email || email === 'collector') return;
+  state.hub.realInboxLoading = true;
+  renderDashboard();
+  try {
+    const data = await api(`/api/mailboxes/${encodeURIComponent(email)}/messages?limit=40`);
+    state.hub.realInboxMessages = data.messages || [];
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    state.hub.realInboxLoading = false;
     renderDashboard();
   }
 }
