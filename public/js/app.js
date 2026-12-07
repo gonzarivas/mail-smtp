@@ -59,6 +59,13 @@ const state = {
   keyScopeDraft: 'full',
   webhookSecretRevealed: '',
   webhookTestResult: null,
+  factoryReset: {
+    open: false,
+    code: '',
+    typedCode: '',
+    typedPhrase: '',
+    wipeLocalMailServer: true,
+  },
   settingsMode: null, // coolify | cpanel | custom
   settingsVerify: null,
   cpanel: {
@@ -4163,6 +4170,99 @@ function renderPortalSection(o, s) {
           </form>
         </div>
       </div>
+
+      ${(() => {
+        const fr = state.factoryReset || {};
+        const codeReady = fr.code && fr.typedCode.trim().toUpperCase() === fr.code.toUpperCase();
+        const phraseReady = fr.typedPhrase.trim().toUpperCase() === 'BORRAR TODO';
+        const canSubmit = Boolean(codeReady && phraseReady);
+        return `
+          <div class="card danger-zone-card">
+            <div class="card-header">
+              <div>
+                <h2 style="color:var(--danger)">Zona de peligro · Restablecer todo y volver al Wizard</h2>
+                <p>Elimina toda la configuración de este servidor y reinicia el asistente de configuración inicial desde cero.</p>
+              </div>
+              ${!fr.open ? `
+                <button type="button" class="btn btn-danger btn-sm" data-action="open-factory-reset">
+                  ${ICONS.trash} Borrar todo y abrir Wizard
+                </button>
+              ` : ''}
+            </div>
+            ${fr.open ? `
+              <div class="card-body">
+                <div class="callout danger mb-2">
+                  <div class="callout-ico">${ICONS.alert}</div>
+                  <div class="callout-body">
+                    <h3>Advertencia crítica · Esta acción es irreversible</h3>
+                    <p>Al confirmar se borrarán inmediatamente de este servidor:</p>
+                    <ul class="danger-reset-list">
+                      <li>Tu cuenta de <strong>administrador</strong> actual y todas las sesiones activas.</li>
+                      <li>Todas las <strong>API Keys</strong> (las aplicaciones conectadas dejarán de autenticar).</li>
+                      <li>Todos los <strong>dominios/ambientes</strong>, <strong>máscaras</strong>, reglas de <strong>Forwarding</strong>, <strong>Webhooks</strong>, historial y bandeja local.</li>
+                      <li>${mode === 'cpanel' ? 'Se desconectará el API Token de cPanel (los buzones reales dentro de tu hosting cPanel <strong>no</strong> se eliminan).' : 'Opcionalmente también se limpiarán las cuentas y alias locales de Postfix en este contenedor.'}</li>
+                    </ul>
+                    <div class="actions mt-2">
+                      <button type="button" class="btn btn-secondary btn-sm" data-action="reset-go-backup">${ICONS.download} Ir a descargar Backup JSON primero</button>
+                    </div>
+                  </div>
+                </div>
+
+                <form id="factory-reset-form" style="max-width:720px">
+                  <div class="reset-codes-box mb-2">
+                    <div>
+                      <span class="smtp-guide-lbl">1. Código de verificación temporal</span>
+                      <div class="actions mt-1" style="align-items:center">
+                        <code class="reset-code-badge">${esc(fr.code || '---')}</code>
+                        <button type="button" class="btn btn-secondary btn-sm" data-action="regen-reset-code">${ICONS.refresh} Otro código</button>
+                      </div>
+                    </div>
+                    <div>
+                      <span class="smtp-guide-lbl">2. Frase obligatoria de confirmación</span>
+                      <div class="mt-1">
+                        <code class="reset-code-badge">BORRAR TODO</code>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="form-grid-2">
+                    <div class="field">
+                      <label for="fr-code-input">Escribe el código de verificación (<code>${esc(fr.code)}</code>)</label>
+                      <input id="fr-code-input" name="code" type="text" required autocomplete="off" spellcheck="false" value="${esc(fr.typedCode)}" placeholder="${esc(fr.code)}" style="font-family:var(--mono);text-transform:uppercase;letter-spacing:.06em" />
+                    </div>
+                    <div class="field">
+                      <label for="fr-phrase-input">Escribe exactamente <code>BORRAR TODO</code></label>
+                      <input id="fr-phrase-input" name="phrase" type="text" required autocomplete="off" spellcheck="false" value="${esc(fr.typedPhrase)}" placeholder="BORRAR TODO" style="font-family:var(--mono);text-transform:uppercase" />
+                    </div>
+                  </div>
+
+                  <div class="field" style="max-width:360px">
+                    <label for="fr-curr-pw">Confirma tu contraseña actual de administrador</label>
+                    <div class="input-wrap">
+                      <input id="fr-curr-pw" name="currentPassword" type="password" required autocomplete="current-password" placeholder="Contraseña actual del panel" />
+                      <button type="button" class="input-eye" data-toggle-pw="fr-curr-pw" aria-label="Mostrar contraseña">${ICONS.eye}</button>
+                    </div>
+                  </div>
+
+                  ${mode !== 'cpanel' ? `
+                    <label class="bulk-fwd-chk mb-2" style="display:inline-flex">
+                      <input type="checkbox" id="fr-wipe-mail" ${fr.wipeLocalMailServer !== false ? 'checked' : ''} />
+                      Limpiar también cuentas y alias locales en Postfix (<code>postfix-accounts.cf</code> / <code>postfix-virtual.cf</code>)
+                    </label>
+                  ` : ''}
+
+                  <div class="actions mt-1">
+                    <button id="fr-confirm-submit" type="submit" class="btn btn-danger-solid" ${canSubmit ? '' : 'disabled'}>
+                      ${ICONS.trash} Confirmar borrado total y volver al Wizard
+                    </button>
+                    <button type="button" class="btn btn-secondary" data-action="cancel-factory-reset">Cancelar</button>
+                  </div>
+                </form>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      })()}
     `;
   }
 
@@ -6087,6 +6187,103 @@ function bindDashboard() {
       if (state.overview) state.overview.admin = res.admin;
       toast('Credenciales del administrador actualizadas');
       renderDashboard();
+    } catch (err) {
+      setBtnLoading(btn, false);
+      toast(err.message, 'error');
+    }
+  });
+
+  // Factory Reset (Danger Zone -> Wipe & Return to Setup Wizard)
+  const requestResetChallenge = async (btn) => {
+    if (btn) setBtnLoading(btn, true, 'Generando código…');
+    try {
+      const res = await api('/api/admin/factory-reset/challenge', { method: 'POST', body: '{}' });
+      state.factoryReset = {
+        open: true,
+        code: res.code,
+        typedCode: '',
+        typedPhrase: '',
+        wipeLocalMailServer: true,
+      };
+      renderDashboard();
+      document.getElementById('fr-code-input')?.focus();
+    } catch (err) {
+      if (btn) setBtnLoading(btn, false);
+      toast(err.message, 'error');
+    }
+  };
+
+  app.querySelector('[data-action="open-factory-reset"]')?.addEventListener('click', (e) => {
+    requestResetChallenge(e.currentTarget);
+  });
+
+  app.querySelector('[data-action="regen-reset-code"]')?.addEventListener('click', (e) => {
+    requestResetChallenge(e.currentTarget);
+  });
+
+  app.querySelector('[data-action="cancel-factory-reset"]')?.addEventListener('click', () => {
+    state.factoryReset = { open: false, code: '', typedCode: '', typedPhrase: '', wipeLocalMailServer: true };
+    renderDashboard();
+  });
+
+  app.querySelector('[data-action="reset-go-backup"]')?.addEventListener('click', async () => {
+    state.factoryReset.open = false;
+    state.dashTab = 'mailboxes';
+    state.hub.subTab = 'backup';
+    renderDashboard();
+    await loadMailboxesHub();
+  });
+
+  const syncResetSubmitBtn = () => {
+    const fr = state.factoryReset;
+    const ok =
+      fr.code &&
+      fr.typedCode.trim().toUpperCase() === fr.code.toUpperCase() &&
+      fr.typedPhrase.trim().toUpperCase() === 'BORRAR TODO';
+    const submitBtn = document.getElementById('fr-confirm-submit');
+    if (submitBtn) submitBtn.disabled = !ok;
+  };
+
+  document.getElementById('fr-code-input')?.addEventListener('input', (e) => {
+    state.factoryReset.typedCode = e.target.value;
+    syncResetSubmitBtn();
+  });
+
+  document.getElementById('fr-phrase-input')?.addEventListener('input', (e) => {
+    state.factoryReset.typedPhrase = e.target.value;
+    syncResetSubmitBtn();
+  });
+
+  document.getElementById('fr-wipe-mail')?.addEventListener('change', (e) => {
+    state.factoryReset.wipeLocalMailServer = e.target.checked;
+  });
+
+  document.getElementById('factory-reset-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const code = String(fd.get('code') || '').trim();
+    const phrase = String(fd.get('phrase') || '').trim();
+    const currentPassword = String(fd.get('currentPassword') || '');
+    const wipeLocalMailServer = Boolean(state.factoryReset.wipeLocalMailServer);
+    const btn = document.getElementById('fr-confirm-submit');
+    setBtnLoading(btn, true, 'Restableciendo todo…');
+    try {
+      await api('/api/admin/factory-reset/confirm', {
+        method: 'POST',
+        body: JSON.stringify({ code, phrase, currentPassword, wipeLocalMailServer }),
+      });
+      localStorage.removeItem('admin_token');
+      localStorage.removeItem('api_key_once');
+      state.token = '';
+      state.admin = null;
+      state.overview = null;
+      state.apiKeyOnce = '';
+      state.revealedKeys = {};
+      state.setupComplete = false;
+      state.factoryReset = { open: false, code: '', typedCode: '', typedPhrase: '', wipeLocalMailServer: true };
+      state.wizard.step = 1;
+      toast('Sistema restablecido de fábrica. Iniciando asistente de configuración…');
+      await boot();
     } catch (err) {
       setBtnLoading(btn, false);
       toast(err.message, 'error');

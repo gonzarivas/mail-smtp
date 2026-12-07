@@ -690,6 +690,14 @@ async function startIdleWatcherForCollector(cfg) {
   }
 }
 
+function stopAllIdleWatchers() {
+  clearTimeout(fastSyncTimer);
+  for (const [, entry] of idleWatchers.entries()) {
+    try { entry.client?.close(); } catch {}
+  }
+  idleWatchers.clear();
+}
+
 function syncIdleWatchers() {
   if (!isSetupComplete()) return;
   if (!listAliases().length && !getImapConfig()?.enabled && !hasActiveForwardMailboxes()) return;
@@ -1086,6 +1094,7 @@ module.exports = {
   processIncomingMessage,
   replyToInboxMessage,
   syncInboxNow,
+  stopAllIdleWatchers,
   syncIdleWatchers,
   startInboxWorker,
   listRealMailboxFolders,

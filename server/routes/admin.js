@@ -1,7 +1,11 @@
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const { z } = require('zod');
 const {
+  resetAllData,
   findUserById,
   updateUserCredentials,
   getWebhookConfig,
@@ -21,6 +25,7 @@ const {
 } = require('../db');
 const { requireAdmin, generateApiKey, signAdminToken } = require('../middleware/auth');
 const { sendTestWebhook } = require('../services/webhook');
+const { stopAllIdleWatchers } = require('../services/inbox');
 const { resolvePublicUrl } = require('../config');
 const {
   verifySmtp,
@@ -201,6 +206,82 @@ router.post('/account', async (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
+});
+
+let factoryResetChallenge = null;
+
+function generateReadableCode(len = 6) {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.randomBytes(len);
+  let out = '';
+  for (let i = 0; i < len; i++) {
+    out += alphabet[bytes[i] % alphabet.length];
+  }
+  return out;
+}
+
+router.post('/factory-reset/challenge', (_req, res) => {
+  const code = `${generateReadableCode(3)}-${generateReadableCode(3)}`;
+  const expiresAt = Date.now() + 5 * 60 * 1000;
+  factoryResetChallenge = { code, expiresAt };
+  res.json({
+    ok: true,
+    code,
+    phrase: 'BORRAR TODO',
+    expiresInSeconds: 300,
+  });
+});
+
+router.post('/factory-reset/confirm', async (req, res) => {
+  const schema = z.object({
+    code: z.string().min(1),
+    phrase: z.string().min(1),
+    currentPassword: z.string().min(1),
+    wipeLocalMailServer: z.boolean().optional().default(true),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Completa el código de verificación, la frase BORRAR TODO y tu contraseña actual' });
+  }
+
+  if (!factoryResetChallenge || Date.now() > factoryResetChallenge.expiresAt) {
+    factoryResetChallenge = null;
+    return res.status(400).json({ error: 'El código de seguridad expiró. Genera un nuevo código e inténtalo de nuevo.' });
+  }
+
+  if (parsed.data.code.trim().toUpperCase() !== factoryResetChallenge.code) {
+    return res.status(400).json({ error: 'El código de seguridad ingresado no coincide' });
+  }
+
+  if (parsed.data.phrase.trim().toUpperCase() !== 'BORRAR TODO') {
+    return res.status(400).json({ error: 'Debes escribir exactamente BORRAR TODO para confirmar' });
+  }
+
+  const user = findUserById(req.admin?.sub);
+  if (!user) {
+    return res.status(404).json({ error: 'Usuario administrador no encontrado' });
+  }
+  const pwOk = await bcrypt.compare(parsed.data.currentPassword, user.password_hash);
+  if (!pwOk) {
+    return res.status(401).json({ error: 'La contraseña actual del administrador es incorrecta' });
+  }
+
+  stopAllIdleWatchers();
+
+  if (parsed.data.wipeLocalMailServer) {
+    const mailConfigDir = process.env.MAIL_CONFIG_DIR || '/mail-config';
+    for (const rel of ['postfix-accounts.cf', 'postfix-virtual.cf']) {
+      try {
+        const fp = path.join(mailConfigDir, rel);
+        if (fs.existsSync(fp)) fs.writeFileSync(fp, '', 'utf8');
+      } catch {}
+    }
+  }
+
+  resetAllData();
+  factoryResetChallenge = null;
+  res.clearCookie('admin_token');
+  res.json({ ok: true, reset: true });
 });
 
 router.get('/webhook', (_req, res) => {

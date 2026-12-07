@@ -5,6 +5,7 @@ const helmet = require('helmet');
 const cookieParser = require('cookie-parser');
 const bcrypt = require('bcryptjs');
 const {
+  getMeta,
   isSetupComplete,
   markSetupComplete,
   getSettings,
@@ -22,6 +23,7 @@ ensureJwtSecret();
 
 async function runAutoBootstrap() {
   if (isSetupComplete()) return;
+  if (getMeta('manual_wizard_reset') === '1') return;
   if (!envBool(process.env.AUTO_SETUP, true)) return;
 
   const adminEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();

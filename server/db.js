@@ -111,7 +111,15 @@ function load() {
   }
 
   function markSetupComplete() {
+    delete state.meta.manual_wizard_reset;
     setMeta('setup_complete', '1');
+  }
+
+  function resetAllData() {
+    state = defaultState();
+    state.meta.manual_wizard_reset = '1';
+    lastTouchPersistMap.clear();
+    persist();
   }
 
   function normDomain(val) {
@@ -863,6 +871,7 @@ function load() {
     decryptSecret,
     isSetupComplete,
     markSetupComplete,
+    resetAllData,
     getSettings,
     saveSettings,
     ensureDomainsSeeded,
