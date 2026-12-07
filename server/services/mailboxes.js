@@ -14,6 +14,7 @@ const {
   listStoredMailboxes,
   findStoredMailbox,
   upsertStoredMailbox,
+  updateStoredMailboxForwarding,
   deleteStoredMailbox,
   listAliases,
   findAlias,
@@ -325,6 +326,10 @@ async function listAllMailboxes() {
           quota: item.unlimited ? 0 : (item.diskQuotaMb ?? st?.quota ?? 500),
           provider: 'cpanel',
           hasSavedPassword: Boolean(st?.password_enc),
+          forwardTo: st?.forward_to || '',
+          forwardActive: Boolean(st?.forward_active && st?.forward_to),
+          forwardTagSubject: st?.forward_tag_subject !== false,
+          forwardReverseAlias: st?.forward_reverse_alias !== false,
           suspended: Boolean(item.suspendedOutgoing || item.suspendedLogin),
           createdAt: st?.created_at || null,
         });
@@ -344,6 +349,10 @@ async function listAllMailboxes() {
         quota: st?.quota ?? 0,
         provider: 'coolify',
         hasSavedPassword: Boolean(st?.password_enc),
+        forwardTo: st?.forward_to || '',
+        forwardActive: Boolean(st?.forward_active && st?.forward_to),
+        forwardTagSubject: st?.forward_tag_subject !== false,
+        forwardReverseAlias: st?.forward_reverse_alias !== false,
         suspended: false,
         createdAt: st?.created_at || null,
       });
@@ -363,6 +372,10 @@ async function listAllMailboxes() {
         quota: st.quota ?? 500,
         provider: st.provider || provider,
         hasSavedPassword: Boolean(st.password_enc),
+        forwardTo: st.forward_to || '',
+        forwardActive: Boolean(st.forward_active && st.forward_to),
+        forwardTagSubject: st.forward_tag_subject !== false,
+        forwardReverseAlias: st.forward_reverse_alias !== false,
         suspended: false,
         createdAt: st.created_at,
       });
@@ -372,7 +385,17 @@ async function listAllMailboxes() {
   return [...map.values()].sort((a, b) => a.email.localeCompare(b.email));
 }
 
-async function createMailbox({ email, domain, password, quota = 500, useAsSmtp = false, fromName = '' }) {
+async function createMailbox({
+  email,
+  domain,
+  password,
+  quota = 500,
+  useAsSmtp = false,
+  fromName = '',
+  forwardTo = '',
+  tagSubject = true,
+  reverseAlias = true,
+}) {
   const local = String(email || '').trim().split('@')[0].toLowerCase();
   const dom = extractDomain(domain || email || getSettings()?.domain || '');
   if (!local || !dom) throw new Error('Usuario y dominio son requeridos');
@@ -428,6 +451,7 @@ async function createMailbox({ email, domain, password, quota = 500, useAsSmtp =
     }
   }
 
+  const cleanFwd = String(forwardTo || '').trim().toLowerCase();
   upsertStoredMailbox({
     email: fullEmail,
     domain: dom,
@@ -436,9 +460,65 @@ async function createMailbox({ email, domain, password, quota = 500, useAsSmtp =
     provider,
     password,
     dmsHash,
+    forwardTo: cleanFwd,
+    forwardActive: Boolean(cleanFwd),
+    forwardTagSubject: Boolean(tagSubject),
+    forwardReverseAlias: Boolean(reverseAlias),
   });
 
-  return { ok: true, email: fullEmail, user: local, domain: dom, provider, smtpActivated };
+  return {
+    ok: true,
+    email: fullEmail,
+    user: local,
+    domain: dom,
+    provider,
+    smtpActivated,
+    forwarding: {
+      active: Boolean(cleanFwd),
+      forwardTo: cleanFwd,
+      tagSubject: Boolean(tagSubject),
+      reverseAlias: Boolean(reverseAlias),
+    },
+  };
+}
+
+function updateMailboxForwarding({ email, forwardTo, active, tagSubject, reverseAlias }) {
+  const fullEmail = String(email || '').trim().toLowerCase();
+  if (!fullEmail || !fullEmail.includes('@')) {
+    throw new Error('Correo de buzón inválido');
+  }
+  const cleanFwd = forwardTo !== undefined ? String(forwardTo || '').trim().toLowerCase() : undefined;
+  if (cleanFwd && cleanFwd === fullEmail) {
+    throw new Error('No puedes reenviar un buzón hacia sí mismo');
+  }
+  const existing = findStoredMailbox(fullEmail);
+  const nextActive = active !== undefined ? Boolean(active) : Boolean(cleanFwd ?? existing?.forward_to);
+  if (nextActive && !(cleanFwd || existing?.forward_to)) {
+    throw new Error('Indica un correo destino (forwardTo) para activar el reenvío');
+  }
+  if (nextActive && !existing?.password_enc) {
+    throw new Error(
+      `El buzón "${fullEmail}" aún no tiene contraseña guardada en el panel. Cambia su contraseña una vez para activar el reenvío automático por IMAP.`
+    );
+  }
+
+  const updated = updateStoredMailboxForwarding(fullEmail, {
+    forwardTo: cleanFwd,
+    active: nextActive,
+    tagSubject,
+    reverseAlias,
+  });
+
+  return {
+    ok: true,
+    email: updated.email,
+    forwarding: {
+      active: Boolean(updated.forward_active && updated.forward_to),
+      forwardTo: updated.forward_to || '',
+      tagSubject: updated.forward_tag_subject !== false,
+      reverseAlias: updated.forward_reverse_alias !== false,
+    },
+  };
 }
 
 async function updateMailboxPassword({ email, password }) {
@@ -852,6 +932,7 @@ module.exports = {
   listAllMailboxes,
   createMailbox,
   updateMailboxPassword,
+  updateMailboxForwarding,
   removeMailbox,
   createMaskedAlias,
   updateMaskedAlias,

@@ -595,6 +595,40 @@ function getApiOperations() {
         { name: 'password', type: 'string', req: 'Requerido', reqKind: 'info', desc: 'Contraseña del buzón (mínimo 6 caracteres).' },
         { name: 'quota', type: 'number', req: 'Opcional', reqKind: 'neutral', desc: 'Cuota en MB (en cPanel; 0 = ilimitada, default: 500).' },
         { name: 'useAsSmtp', type: 'boolean', req: 'Opcional', reqKind: 'neutral', desc: 'Si es true, configura este buzón como remitente SMTP principal.' },
+        { name: 'forwardTo', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Correo destino al que se reenviarán automáticamente los correos entrantes.' },
+        { name: 'tagSubject', type: 'boolean', req: 'Opcional', reqKind: 'neutral', desc: 'Agrega [buzon@dominio] al asunto reenviado (default: true).' },
+        { name: 'reverseAlias', type: 'boolean', req: 'Opcional', reqKind: 'neutral', desc: 'Permite que quien recibe el reenvío responda y salga como el buzón original (default: true).' },
+      ],
+    },
+    {
+      id: 'mailbox-forwarding',
+      group: 'Buzones y Backup',
+      label: 'Forwarding de buzón',
+      method: 'PATCH',
+      path: `/api/mailboxes/pepito@${dom}/forwarding`,
+      description: 'Activa, edita o desactiva el reenvío automático de un buzón real con Reverse Alias (al responder el reenvío, sale como pepito@dominio hacia el remitente original).',
+      payload: {
+        forwardTo: `jose@${dom}`,
+        active: true,
+        tagSubject: true,
+        reverseAlias: true,
+      },
+      response: {
+        ok: true,
+        email: `pepito@${dom}`,
+        forwarding: {
+          active: true,
+          forwardTo: `jose@${dom}`,
+          tagSubject: true,
+          reverseAlias: true,
+        },
+      },
+      fields: [
+        { name: ':email', type: 'path', req: 'Requerido', reqKind: 'info', desc: 'Buzón real al que se le configura el reenvío.' },
+        { name: 'forwardTo', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Correo destino del reenvío (envía "" o active:false para desactivar).' },
+        { name: 'active', type: 'boolean', req: 'Opcional', reqKind: 'neutral', desc: 'Activa o pausa el reenvío automático.' },
+        { name: 'tagSubject', type: 'boolean', req: 'Opcional', reqKind: 'neutral', desc: 'Agrega [pepito@dominio] al asunto reenviado (default: true).' },
+        { name: 'reverseAlias', type: 'boolean', req: 'Opcional', reqKind: 'neutral', desc: 'Usa Reply-To pepito+reply-<token>@dominio para responder como pepito (default: true).' },
       ],
     },
     {
@@ -4319,7 +4353,24 @@ function renderMailboxesHub(o, s) {
               </div>
             </div>
 
+            <div class="field">
+              <label for="mb-forward-to">Reenviar correos entrantes a (Forwarding) <span class="field-tag">Opcional</span></label>
+              <input id="mb-forward-to" name="forwardTo" type="email" placeholder="jose@tudominio.com" />
+              <span class="field-hint">Conserva copia en este buzón, reenvía a ese correo indicando el origen y permite responder como este buzón (Reverse Alias).</span>
+            </div>
+
             <div class="toggle-list mb-2">
+              <label class="toggle-row" for="mb-reverse-alias">
+                <span class="toggle-info">
+                  <strong>Responder como este buzón al contestar el reenvío (Reverse Alias)</strong>
+                  <span>Si activas Forwarding, al responder desde el correo destino la respuesta saldrá como este buzón hacia el remitente original.</span>
+                </span>
+                <span class="switch">
+                  <input type="checkbox" id="mb-reverse-alias" name="reverseAlias" checked />
+                  <span class="switch-track"></span>
+                </span>
+              </label>
+
               <label class="toggle-row" for="mb-use-smtp">
                 <span class="toggle-info">
                   <strong>Usar este buzón como motor SMTP/IMAP principal</strong>
@@ -4351,7 +4402,7 @@ function renderMailboxesHub(o, s) {
               <thead>
                 <tr>
                   <th>Correo</th>
-                  <th>Origen</th>
+                  <th>Forwarding</th>
                   <th>Backup clave</th>
                   <th style="text-align:right">Acciones</th>
                 </tr>
@@ -4368,7 +4419,11 @@ function renderMailboxesHub(o, s) {
                           ${isActiveSender ? '<span class="badge badge-ok">Emisor SMTP</span>' : ''}
                         </div>
                       </td>
-                      <td><span class="badge badge-neutral">${esc(m.provider || mode)}</span></td>
+                      <td>
+                        ${m.forwardActive && m.forwardTo
+                          ? `<span class="badge badge-info" title="${m.forwardReverseAlias ? 'Reverse Alias activo: al responder sale como ' + esc(m.email) : 'Reenvío directo'}">→ ${esc(m.forwardTo)}${m.forwardReverseAlias ? ' · Reverse' : ''}</span>`
+                          : '<span style="color:var(--muted-light);font-size:.78rem">Desactivado</span>'}
+                      </td>
                       <td>
                         ${m.hasSavedPassword
                           ? '<span class="badge badge-ok">Lista para migrar</span>'
@@ -4376,7 +4431,8 @@ function renderMailboxesHub(o, s) {
                       </td>
                       <td style="text-align:right">
                         <div class="confirm-inline">
-                          <button type="button" class="btn btn-secondary btn-sm" data-hub-row="mb-pw" data-email="${esc(m.email)}">Cambiar clave</button>
+                          <button type="button" class="btn btn-soft btn-sm" data-hub-row="mb-fwd" data-email="${esc(m.email)}" title="Activar o editar reenvío automático con Reverse Alias">Forwarding</button>
+                          <button type="button" class="btn btn-secondary btn-sm" data-hub-row="mb-pw" data-email="${esc(m.email)}">Clave</button>
                           <button type="button" class="btn btn-danger btn-sm" data-hub-row="mb-del" data-email="${esc(m.email)}">Eliminar</button>
                         </div>
                       </td>
@@ -4384,7 +4440,21 @@ function renderMailboxesHub(o, s) {
                     ${rowOpen ? `
                       <tr class="row-action-panel">
                         <td colspan="4">
-                          ${h.rowAction.kind === 'mb-pw' ? `
+                          ${h.rowAction.kind === 'mb-fwd' ? `
+                            <form class="inline-row-form" data-hub-mb-fwd-form="${esc(m.email)}" style="flex-wrap:wrap;gap:.55rem">
+                              <strong style="font-size:.8rem">Forwarding de <code>${esc(m.email)}</code> →</strong>
+                              <input name="forwardTo" type="email" value="${esc(m.forwardTo || '')}" placeholder="destino@ejemplo.com" style="min-width:220px" />
+                              <label style="display:inline-flex;align-items:center;gap:.35rem;font-size:.78rem;color:var(--ink-soft);cursor:pointer">
+                                <input type="checkbox" name="reverseAlias" ${m.forwardReverseAlias !== false ? 'checked' : ''} /> Reverse Alias
+                              </label>
+                              <label style="display:inline-flex;align-items:center;gap:.35rem;font-size:.78rem;color:var(--ink-soft);cursor:pointer">
+                                <input type="checkbox" name="tagSubject" ${m.forwardTagSubject !== false ? 'checked' : ''} /> Etiquetar asunto
+                              </label>
+                              <button type="submit" class="btn btn-primary btn-sm">${ICONS.check} Guardar</button>
+                              ${m.forwardActive ? `<button type="button" class="btn btn-danger btn-sm" data-hub-mb-fwd-off="${esc(m.email)}">Desactivar</button>` : ''}
+                              <button type="button" class="btn btn-secondary btn-sm" data-hub-cancel>Cancelar</button>
+                            </form>
+                          ` : h.rowAction.kind === 'mb-pw' ? `
                             <form class="inline-row-form" data-hub-mb-pw-form="${esc(m.email)}">
                               <strong style="font-size:.8rem">Nueva clave para <code>${esc(m.email)}</code>:</strong>
                               <input name="password" type="password" required minlength="6" placeholder="Nueva contraseña (mín. 6)" autocomplete="new-password" />
@@ -6007,6 +6077,8 @@ function bindMailboxesHub() {
           quota: Number(fd.get('quota') || 500),
           useAsSmtp: Boolean(document.getElementById('mb-use-smtp')?.checked),
           fromName: String(fd.get('fromName') || '').trim(),
+          forwardTo: String(fd.get('forwardTo') || '').trim(),
+          reverseAlias: Boolean(document.getElementById('mb-reverse-alias')?.checked),
         }),
       });
       toast(res.smtpActivated ? `Buzón ${res.email} creado y activado como SMTP` : `Buzón ${res.email} creado`);
@@ -6016,6 +6088,55 @@ function bindMailboxesHub() {
       setBtnLoading(btn, false);
       toast(err.message, 'error');
     }
+  });
+
+  app.querySelectorAll('[data-hub-mb-fwd-form]').forEach((form) => {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = form.dataset.hubMbFwdForm;
+      const fd = new FormData(form);
+      const forwardTo = String(fd.get('forwardTo') || '').trim();
+      const reverseAlias = Boolean(form.querySelector('input[name="reverseAlias"]')?.checked);
+      const tagSubject = Boolean(form.querySelector('input[name="tagSubject"]')?.checked);
+      const btn = form.querySelector('button[type="submit"]');
+      setBtnLoading(btn, true, 'Guardando…');
+      try {
+        await api(`/api/mailboxes/${encodeURIComponent(email)}/forwarding`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            forwardTo,
+            active: Boolean(forwardTo),
+            reverseAlias,
+            tagSubject,
+          }),
+        });
+        state.hub.rowAction = null;
+        toast(forwardTo ? `Forwarding activado: ${email} → ${forwardTo}` : `Forwarding desactivado para ${email}`);
+        await loadMailboxesHub();
+      } catch (err) {
+        setBtnLoading(btn, false);
+        toast(err.message, 'error');
+      }
+    });
+  });
+
+  app.querySelectorAll('[data-hub-mb-fwd-off]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const email = btn.dataset.hubMbFwdOff;
+      setBtnLoading(btn, true, 'Desactivando…');
+      try {
+        await api(`/api/mailboxes/${encodeURIComponent(email)}/forwarding`, {
+          method: 'PATCH',
+          body: JSON.stringify({ active: false }),
+        });
+        state.hub.rowAction = null;
+        toast(`Forwarding desactivado para ${email}`);
+        await loadMailboxesHub();
+      } catch (err) {
+        setBtnLoading(btn, false);
+        toast(err.message, 'error');
+      }
+    });
   });
 
   app.querySelectorAll('[data-hub-mb-pw-form]').forEach((form) => {

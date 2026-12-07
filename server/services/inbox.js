@@ -8,6 +8,7 @@ const {
   getImapConfig,
   saveImapConfig,
   decryptSecret,
+  listStoredMailboxes,
   findStoredMailbox,
   listAliases,
   findAlias,
@@ -174,9 +175,11 @@ async function processIncomingMessage({ uid = null, rawSource, collectorEmail = 
     contentType: a.contentType,
   }));
 
-  /* --- 1. Check Reverse-Alias reply: reply+<token>@<domain> --- */
+  /* --- 1. Check Reverse-Alias reply: reply+<token>@<domain> or <user>+reply-<token>@<domain> --- */
   for (const rcpt of recipients) {
-    const m = rcpt.match(/^reply\+([a-f0-9]{8,24})@(.+)$/i);
+    const m =
+      rcpt.match(/^reply\+([a-f0-9]{8,24})@(.+)$/i) ||
+      rcpt.match(/^[a-z0-9._-]+\+reply-([a-f0-9]{8,24})@(.+)$/i);
     if (!m) continue;
     const token = m[1].toLowerCase();
     const orig = findInboxMessageByReplyToken(token);
@@ -184,12 +187,15 @@ async function processIncomingMessage({ uid = null, rawSource, collectorEmail = 
 
     // Verify sender is the authorized forward target
     const alias = findAlias(orig.alias_email);
-    const allowedSender = (orig.forwarded_to || alias?.forward_to || '').toLowerCase();
+    const fwdMb = findStoredMailbox(orig.alias_email);
+    const allowedSender = (orig.forwarded_to || alias?.forward_to || fwdMb?.forward_to || '').toLowerCase();
     if (allowedSender && fromEmail !== allowedSender) {
       return { action: 'reverse-alias-unauthorized', fromEmail, expected: allowedSender };
     }
 
-    const replySubject = subject.replace(/^(\[[^\]]+\]\s*)+/, '').trim() || `Re: ${orig.subject}`;
+    const replySubject =
+      subject.replace(/^(Re:\s*)?(\[[^\]]+\]\s*)+/i, (_m, re) => (re ? 'Re: ' : '')).trim() ||
+      `Re: ${orig.subject}`;
     const result = await sendMaskedReply(orig, {
       text,
       html,
@@ -272,6 +278,79 @@ async function processIncomingMessage({ uid = null, rawSource, collectorEmail = 
     }
 
     return { action: 'alias-forwarded', id: stored.id, alias: matchedAlias.email, forwardedTo: matchedAlias.forward_to };
+  }
+
+  /* --- 2b. Check if this is a real mailbox with Forwarding enabled --- */
+  const normCollector = String(collectorEmail || '').trim().toLowerCase();
+  const fwdMb = normCollector ? findStoredMailbox(normCollector) : null;
+  if (fwdMb && fwdMb.forward_active && fwdMb.forward_to && fromEmail !== fwdMb.email) {
+    const stored = createInboxMessage({
+      uid,
+      mailbox: fwdMb.email,
+      aliasEmail: fwdMb.email,
+      fromEmail,
+      fromName,
+      toEmail: fwdMb.email,
+      subject,
+      text,
+      html,
+      attachments: attachmentMeta,
+      messageId,
+      references,
+      forwardedTo: fwdMb.forward_to,
+    });
+
+    const tagSubject = fwdMb.forward_tag_subject !== false;
+    const useReverse = fwdMb.forward_reverse_alias !== false;
+    const domain = extractDomain(fwdMb.email);
+    const localPart = fwdMb.email.split('@')[0];
+    const fwdSubject = tagSubject ? `[${fwdMb.email}] ${subject}` : subject;
+    const replyToAddr = useReverse
+      ? `${localPart}+reply-${stored.reply_token}@${domain}`
+      : fromEmail;
+
+    const pseudoAlias = {
+      email: fwdMb.email,
+      label: fwdMb.email,
+      forward_to: fwdMb.forward_to,
+    };
+
+    await sendMail({
+      to: fwdMb.forward_to,
+      fromEmail: fwdMb.email,
+      fromName: fromName ? `${fromName} (vía ${fwdMb.email})` : fwdMb.email,
+      subject: fwdSubject,
+      html: buildMaskedForwardHtml({
+        alias: pseudoAlias,
+        origFromName: fromName,
+        origFromEmail: fromEmail,
+        origSubject: subject,
+        origHtml: html,
+        origText: text,
+        reverseAlias: useReverse,
+      }),
+      text: buildMaskedForwardText({
+        alias: pseudoAlias,
+        origFromName: fromName,
+        origFromEmail: fromEmail,
+        origSubject: subject,
+        origText: text,
+      }),
+      replyTo: replyToAddr,
+      attachments: mailAttachments,
+      headers: {
+        'X-Dispatch-Relay': '1',
+        'X-Original-Mailbox': fwdMb.email,
+        'X-Original-From': fromEmail,
+      },
+    });
+
+    return {
+      action: 'mailbox-forwarded',
+      id: stored.id,
+      mailbox: fwdMb.email,
+      forwardedTo: fwdMb.forward_to,
+    };
   }
 
   /* --- 3. Direct email to collector mailbox --- */
@@ -389,7 +468,31 @@ function resolveAllImapCollectors() {
       enabled: true,
     });
   }
+  for (const mb of listStoredMailboxes()) {
+    if (!mb.forward_active || !mb.forward_to || !mb.password_enc) continue;
+    const key = mb.email.toLowerCase();
+    if (map.has(key)) continue;
+    try {
+      const cfg = resolveImapForMailbox(mb.email);
+      map.set(key, {
+        host: cfg.host,
+        port: cfg.port,
+        secure: cfg.secure,
+        user: cfg.user,
+        pass: cfg.pass,
+        rejectUnauthorized: cfg.rejectUnauthorized,
+        enabled: true,
+        isForwardMailbox: true,
+      });
+    } catch {
+      // skip if mailbox cannot resolve IMAP credentials
+    }
+  }
   return [...map.values()];
+}
+
+function hasActiveForwardMailboxes() {
+  return listStoredMailboxes().some((m) => Boolean(m.forward_active && m.forward_to && m.password_enc));
 }
 
 /**
@@ -429,25 +532,30 @@ async function syncInboxNow() {
         await client.connect();
         const lock = await client.getMailboxLock('INBOX');
         try {
-          const range = maxUid > 0 ? `${maxUid + 1}:*` : '1:*';
-          const uids = await client.search(maxUid > 0 ? { uid: range } : { all: true }, { uid: true });
-          const recentUids = (uids || []).filter((u) => u > maxUid).slice(-40);
+          if (cfg.isForwardMailbox && uidMap[key] === undefined) {
+            const existingUids = await client.search({ all: true }, { uid: true });
+            maxUid = existingUids && existingUids.length ? Math.max(...existingUids) : 0;
+          } else {
+            const range = maxUid > 0 ? `${maxUid + 1}:*` : '1:*';
+            const uids = await client.search(maxUid > 0 ? { uid: range } : { all: true }, { uid: true });
+            const recentUids = (uids || []).filter((u) => u > maxUid).slice(-40);
 
-          for (const uid of recentUids) {
-            const msg = await client.fetchOne(uid, { source: true, uid: true }, { uid: true });
-            if (msg?.source) {
-              try {
-                await processIncomingMessage({
-                  uid: msg.uid,
-                  rawSource: msg.source,
-                  collectorEmail: key,
-                });
-                processed++;
-              } catch (err) {
-                console.error(`Error procesando mensaje IMAP UID ${uid} (${key}):`, err.message);
+            for (const uid of recentUids) {
+              const msg = await client.fetchOne(uid, { source: true, uid: true }, { uid: true });
+              if (msg?.source) {
+                try {
+                  await processIncomingMessage({
+                    uid: msg.uid,
+                    rawSource: msg.source,
+                    collectorEmail: key,
+                  });
+                  processed++;
+                } catch (err) {
+                  console.error(`Error procesando mensaje IMAP UID ${uid} (${key}):`, err.message);
+                }
               }
+              if (uid > maxUid) maxUid = uid;
             }
-            if (uid > maxUid) maxUid = uid;
           }
         } finally {
           lock.release();
@@ -548,7 +656,7 @@ async function startIdleWatcherForCollector(cfg) {
 
 function syncIdleWatchers() {
   if (!isSetupComplete()) return;
-  if (!listAliases().length && !getImapConfig()?.enabled) return;
+  if (!listAliases().length && !getImapConfig()?.enabled && !hasActiveForwardMailboxes()) return;
   const collectors = resolveAllImapCollectors();
   const activeKeys = new Set(collectors.map((c) => c.user.toLowerCase()));
 
@@ -578,7 +686,7 @@ function startInboxWorker() {
   // Keep IDLE watchers healthy + fallback poll for IMAP servers without IDLE
   pollTimer = setInterval(() => {
     if (!isSetupComplete()) return;
-    if (!listAliases().length && !getImapConfig()?.enabled) return;
+    if (!listAliases().length && !getImapConfig()?.enabled && !hasActiveForwardMailboxes()) return;
     syncIdleWatchers();
     if (idleWatchers.size === 0) {
       syncInboxNow().catch(() => {});

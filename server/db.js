@@ -400,7 +400,19 @@ function load() {
     return state.mailboxes.find((m) => m.email === e) || null;
   }
 
-  function upsertStoredMailbox({ email, domain, user, quota = 500, provider = 'coolify', password = null, dmsHash = null }) {
+  function upsertStoredMailbox({
+    email,
+    domain,
+    user,
+    quota = 500,
+    provider = 'coolify',
+    password = null,
+    dmsHash = null,
+    forwardTo = undefined,
+    forwardActive = undefined,
+    forwardTagSubject = undefined,
+    forwardReverseAlias = undefined,
+  }) {
     const normEmail = String(email || '').trim().toLowerCase();
     const existing = state.mailboxes.find((m) => m.email === normEmail);
     const now = new Date().toISOString();
@@ -411,10 +423,15 @@ function load() {
       if (provider) existing.provider = provider;
       if (password) existing.password_enc = encryptSecret(password);
       if (dmsHash) existing.dms_hash = dmsHash;
+      if (forwardTo !== undefined) existing.forward_to = String(forwardTo || '').trim().toLowerCase();
+      if (forwardActive !== undefined) existing.forward_active = Boolean(forwardActive);
+      if (forwardTagSubject !== undefined) existing.forward_tag_subject = Boolean(forwardTagSubject);
+      if (forwardReverseAlias !== undefined) existing.forward_reverse_alias = Boolean(forwardReverseAlias);
       existing.updated_at = now;
       persist();
       return existing;
     }
+    const cleanFwd = String(forwardTo || '').trim().toLowerCase();
     const row = {
       id: state.sequences.mailboxes++,
       email: normEmail,
@@ -424,12 +441,46 @@ function load() {
       provider,
       password_enc: password ? encryptSecret(password) : null,
       dms_hash: dmsHash || null,
+      forward_to: cleanFwd,
+      forward_active: forwardActive !== undefined ? Boolean(forwardActive && cleanFwd) : Boolean(cleanFwd),
+      forward_tag_subject: forwardTagSubject !== undefined ? Boolean(forwardTagSubject) : true,
+      forward_reverse_alias: forwardReverseAlias !== undefined ? Boolean(forwardReverseAlias) : true,
       created_at: now,
       updated_at: now,
     };
     state.mailboxes.push(row);
     persist();
     return row;
+  }
+
+  function updateStoredMailboxForwarding(email, { forwardTo, active, tagSubject, reverseAlias } = {}) {
+    const normEmail = String(email || '').trim().toLowerCase();
+    let existing = state.mailboxes.find((m) => m.email === normEmail);
+    const now = new Date().toISOString();
+    if (!existing) {
+      existing = upsertStoredMailbox({ email: normEmail });
+    }
+    if (forwardTo !== undefined) {
+      existing.forward_to = String(forwardTo || '').trim().toLowerCase();
+    }
+    if (tagSubject !== undefined) {
+      existing.forward_tag_subject = Boolean(tagSubject);
+    } else if (existing.forward_tag_subject === undefined) {
+      existing.forward_tag_subject = true;
+    }
+    if (reverseAlias !== undefined) {
+      existing.forward_reverse_alias = Boolean(reverseAlias);
+    } else if (existing.forward_reverse_alias === undefined) {
+      existing.forward_reverse_alias = true;
+    }
+    if (active !== undefined) {
+      existing.forward_active = Boolean(active && existing.forward_to);
+    } else {
+      existing.forward_active = Boolean(existing.forward_to);
+    }
+    existing.updated_at = now;
+    persist();
+    return existing;
   }
 
   function deleteStoredMailbox(email) {
@@ -746,6 +797,7 @@ function load() {
     listStoredMailboxes,
     findStoredMailbox,
     upsertStoredMailbox,
+    updateStoredMailboxForwarding,
     deleteStoredMailbox,
     listAliases,
     findAlias,

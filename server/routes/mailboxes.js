@@ -15,6 +15,7 @@ const {
   listAllMailboxes,
   createMailbox,
   updateMailboxPassword,
+  updateMailboxForwarding,
   removeMailbox,
   listAliases,
   createMaskedAlias,
@@ -27,6 +28,7 @@ const {
   getImapStatus,
   replyToInboxMessage,
   syncInboxNow,
+  syncIdleWatchers,
   listRealMailboxFolders,
   listRealMailboxMessages,
   getRealMailboxMessage,
@@ -84,13 +86,19 @@ router.post('/', async (req, res) => {
     quota: z.coerce.number().int().min(0).default(500),
     useAsSmtp: z.boolean().optional().default(false),
     fromName: z.string().optional(),
+    forwardTo: z.union([z.string().email(), z.literal('')]).optional().default(''),
+    tagSubject: z.boolean().optional().default(true),
+    reverseAlias: z.boolean().optional().default(true),
   });
   const parsed = schema.safeParse(req.body || {});
   if (!parsed.success) {
-    return res.status(400).json({ error: 'Completa usuario, dominio y una contraseña de al menos 6 caracteres' });
+    return res.status(400).json({ error: 'Completa usuario, dominio, contraseña (mín. 6) y correo forwardTo válido si lo incluyes' });
   }
   try {
     const result = await createMailbox(parsed.data);
+    if (result.forwarding?.active) {
+      syncIdleWatchers();
+    }
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -307,6 +315,29 @@ router.get('/:email/messages/:uid', async (req, res) => {
     res.json(result);
   } catch (err) {
     res.status(err.status || 400).json({ error: err.message, code: err.code || null });
+  }
+});
+
+router.patch('/:email/forwarding', (req, res) => {
+  const schema = z.object({
+    forwardTo: z.union([z.string().email(), z.literal('')]).optional(),
+    active: z.boolean().optional(),
+    tagSubject: z.boolean().optional(),
+    reverseAlias: z.boolean().optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Correo de reenvío (forwardTo) inválido' });
+  }
+  try {
+    const result = updateMailboxForwarding({
+      email: decodeURIComponent(req.params.email),
+      ...parsed.data,
+    });
+    syncIdleWatchers();
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
   }
 });
 
