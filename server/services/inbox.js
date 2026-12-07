@@ -1013,6 +1013,46 @@ async function getRealMailboxMessage(
   }
 }
 
+async function deleteRealMailboxMessage(
+  email,
+  uid,
+  { folder = 'INBOX', passwordOverride = '' } = {}
+) {
+  const numUid = Number(uid);
+  if (!Number.isInteger(numUid) || numUid <= 0) {
+    throw Object.assign(new Error('UID de mensaje inválido'), { status: 400 });
+  }
+  const cfg = resolveImapForMailbox(email, { passwordOverride });
+  const targetFolder = String(folder || 'INBOX').trim() || 'INBOX';
+  const client = buildMailboxImapClient(cfg);
+
+  try {
+    await client.connect();
+    const lock = await client.getMailboxLock(targetFolder);
+    try {
+      const exists = await client.fetchOne(String(numUid), { uid: true }, { uid: true });
+      if (!exists) {
+        throw Object.assign(new Error('Correo no encontrado en este buzón'), { status: 404 });
+      }
+      await client.messageDelete(String(numUid), { uid: true });
+      return { ok: true, email: cfg.email, folder: targetFolder, uid: numUid };
+    } finally {
+      lock.release();
+    }
+  } catch (err) {
+    throw Object.assign(
+      new Error(
+        err.status === 404
+          ? err.message
+          : `No se pudo borrar el correo #${numUid} de ${cfg.email}: ${err.message}`
+      ),
+      { status: err.status || 502, code: err.code || 'IMAP_ERROR' }
+    );
+  } finally {
+    try { await client.logout(); } catch {}
+  }
+}
+
 async function replyToRealMailboxMessage(
   email,
   uid,
@@ -1122,5 +1162,6 @@ module.exports = {
   listRealMailboxFolders,
   listRealMailboxMessages,
   getRealMailboxMessage,
+  deleteRealMailboxMessage,
   replyToRealMailboxMessage,
 };

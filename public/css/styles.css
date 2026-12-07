@@ -4313,6 +4313,324 @@ table.data-table tbody tr:last-child td {
   color: var(--accent);
 }
 
+/* Lista de correos · type cards */
+.mail-type-guide {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.65rem;
+  margin-bottom: 1rem;
+}
+.mail-type-card {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 0.65rem;
+  align-items: center;
+  text-align: left;
+  padding: 0.85rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fff;
+  color: var(--ink);
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+.mail-type-card:hover {
+  border-color: #9bb6d0;
+  background: #f8fbfe;
+}
+.mail-type-card.active {
+  border-color: rgba(31, 78, 121, 0.4);
+  background: var(--accent-soft, #e8f0f8);
+  box-shadow: 0 0 0 3px rgba(31, 78, 121, 0.08);
+}
+.mail-type-ico {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: #f1f5f9;
+  color: var(--accent, #1f4e79);
+}
+.mail-type-card.active .mail-type-ico {
+  background: rgba(31, 78, 121, 0.12);
+}
+.mail-type-card strong {
+  display: block;
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+.mail-type-card span {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--muted);
+  line-height: 1.35;
+  margin-top: 0.1rem;
+}
+.mail-type-card em {
+  font-style: normal;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--ink-soft);
+  min-width: 1.2rem;
+  text-align: right;
+}
+.inbox-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: flex-end;
+}
+.inbox-source-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.inbox-source-label select,
+.inbox-toolbar select {
+  min-height: 34px;
+  padding: 0.3rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface, #fff);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.inbox-list-head {
+  padding: 0.55rem 0.85rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  background: #f8fafc;
+}
+.inbox-row-wrap {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: stretch;
+  border-bottom: 1px solid var(--line);
+}
+.inbox-row-wrap.active {
+  background: var(--accent-soft, #e8f0f8);
+}
+.inbox-row-wrap .inbox-row {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  width: 100%;
+}
+.inbox-row-del {
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  padding: 0 0.7rem;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+.inbox-row-del:hover {
+  background: var(--danger-soft, #f8e8e8);
+  color: var(--danger, #a13d3d);
+}
+.inbox-reader-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+.inbox-reader-title-row h3 {
+  margin: 0;
+}
+@media (max-width: 980px) {
+  .mail-type-guide {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media (max-width: 640px) {
+  .mail-type-guide {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Mailbox create + card list */
+.mb-create-form {
+  display: grid;
+  gap: 1.1rem;
+  max-width: 720px;
+}
+.mb-create-section {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fbfcfe;
+}
+.mb-create-section-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+.mb-create-section-title span {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+  color: var(--muted);
+  margin-left: 0.25rem;
+}
+.mb-create-options {
+  display: grid;
+  gap: 0.55rem;
+}
+.mb-create-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  cursor: pointer;
+}
+.mb-create-opt input {
+  margin-top: 0.2rem;
+  accent-color: var(--accent);
+}
+.mb-create-opt span {
+  display: grid;
+  gap: 0.15rem;
+}
+.mb-create-opt strong {
+  font-size: 0.86rem;
+  color: var(--ink);
+}
+.mb-create-opt small {
+  font-size: 0.76rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.mb-create-footer {
+  display: flex;
+  justify-content: flex-start;
+}
+.mb-list-tools {
+  display: inline-flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+.mb-card-list {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem 1.15rem 1.25rem;
+}
+.mb-card {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fff;
+  overflow: hidden;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.mb-card.is-sender {
+  border-color: rgba(16, 185, 129, 0.35);
+}
+.mb-card.is-selected {
+  border-color: rgba(31, 78, 121, 0.35);
+  box-shadow: 0 0 0 3px rgba(31, 78, 121, 0.08);
+}
+.mb-card.is-open {
+  border-color: #9bb6d0;
+}
+.mb-card-main {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 0.85rem;
+  align-items: center;
+  padding: 0.95rem 1rem;
+}
+.mb-card-check {
+  display: grid;
+  place-items: center;
+}
+.mb-card-info {
+  display: grid;
+  gap: 0.55rem;
+  min-width: 0;
+}
+.mb-card-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.65rem;
+}
+.mb-card-title strong {
+  font-size: 0.95rem;
+  font-family: var(--mono);
+  word-break: break-all;
+}
+.mb-card-fwd {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.4rem 0.55rem;
+  border-radius: 10px;
+  background: #f4f7fa;
+  border: 1px solid var(--line);
+  max-width: 100%;
+}
+.mb-card-fwd.is-on {
+  background: rgba(16, 185, 129, 0.08);
+  border-color: rgba(16, 185, 129, 0.28);
+}
+.mb-card-fwd-label {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+.mb-card-fwd.is-on .mb-card-fwd-label { color: #047857; }
+.mb-card-fwd-dest {
+  display: block;
+  font-size: 0.74rem;
+  color: var(--muted);
+  font-family: var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: min(360px, 55vw);
+}
+.mb-card-panel {
+  padding: 0 1rem 1rem;
+  border-top: 1px solid var(--line);
+  background: #f8fafc;
+}
+.mb-card-panel .mb-panel-form {
+  margin-top: 0.85rem;
+}
+.bulk-fwd-bar.is-active {
+  background: #eef5fb;
+  border-bottom-color: #c8dae9;
+}
+@media (max-width: 900px) {
+  .mb-card-main {
+    grid-template-columns: auto 1fr;
+  }
+  .mb-card-main .mb-actions {
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    min-width: 0;
+  }
+}
+
 /* Bulk Forwarding Toolbar & mailbox actions */
 .bulk-fwd-bar {
   display: flex;

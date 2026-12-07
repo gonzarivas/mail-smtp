@@ -32,6 +32,7 @@ const {
   listRealMailboxFolders,
   listRealMailboxMessages,
   getRealMailboxMessage,
+  deleteRealMailboxMessage,
   replyToRealMailboxMessage,
 } = require('../services/inbox');
 
@@ -386,6 +387,22 @@ router.post('/:email/messages/:uid/reply', async (req, res) => {
     const passwordOverride = String(req.headers['x-mailbox-password'] || '');
     const result = await replyToRealMailboxMessage(email, uid, {
       ...parsed.data,
+      passwordOverride,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message, code: err.code || null });
+  }
+});
+
+router.delete('/:email/messages/:uid', async (req, res) => {
+  try {
+    const email = decodeURIComponent(req.params.email);
+    const uid = Number(req.params.uid);
+    const folder = String(req.query.folder || 'INBOX');
+    const passwordOverride = String(req.headers['x-mailbox-password'] || '');
+    const result = await deleteRealMailboxMessage(email, uid, {
+      folder,
       passwordOverride,
     });
     res.json(result);
