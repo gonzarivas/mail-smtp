@@ -636,6 +636,37 @@ function getApiOperations() {
       ],
     },
     {
+      id: 'mailbox-forwarding-bulk',
+      group: 'Buzones y Backup',
+      label: 'Forwarding masivo',
+      method: 'POST',
+      path: '/api/mailboxes/forwarding/bulk',
+      description: 'Activa o desactiva el reenvío automático (con Reverse Alias y etiquetado de asunto) en múltiples buzones reales en una sola llamada.',
+      payload: {
+        emails: [`pepito@${dom}`, `ventas@${dom}`],
+        forwardTo: `jose@${dom}`,
+        active: true,
+        tagSubject: true,
+        reverseAlias: true,
+      },
+      response: {
+        ok: true,
+        count: 2,
+        updated: [
+          { ok: true, email: `pepito@${dom}`, forwarding: { active: true, forwardTo: `jose@${dom}`, tagSubject: true, reverseAlias: true } },
+          { ok: true, email: `ventas@${dom}`, forwarding: { active: true, forwardTo: `jose@${dom}`, tagSubject: true, reverseAlias: true } },
+        ],
+        errors: [],
+      },
+      fields: [
+        { name: 'emails', type: 'string[]', req: 'Requerido', reqKind: 'info', desc: 'Lista de buzones reales a actualizar (1 a 200).' },
+        { name: 'forwardTo', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Correo destino del reenvío (requerido si active:true y el buzón aún no tiene destino).' },
+        { name: 'active', type: 'boolean', req: 'Opcional', reqKind: 'neutral', desc: 'true para activar el reenvío, false para desactivarlo en todos los seleccionados.' },
+        { name: 'tagSubject', type: 'boolean', req: 'Opcional', reqKind: 'neutral', desc: 'Agrega [buzon@dominio] al asunto reenviado (default: true).' },
+        { name: 'reverseAlias', type: 'boolean', req: 'Opcional', reqKind: 'neutral', desc: 'Permite responder el reenvío saliendo como el buzón original (default: true).' },
+      ],
+    },
+    {
       id: 'read-mailbox-messages',
       group: 'Buzones y Backup',
       label: 'Leer bandeja de buzón',
