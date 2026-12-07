@@ -4411,6 +4411,75 @@ table.data-table tbody tr:last-child td {
   user-select: all;
 }
 
+/* Skeleton loaders (shimmer) */
+@keyframes skelShimmer {
+  0% { background-position: -420px 0; }
+  100% { background-position: 420px 0; }
+}
+.skel {
+  display: block;
+  height: 14px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--surface-muted) 0%, #e8edf5 45%, var(--surface-muted) 90%);
+  background-size: 840px 100%;
+  animation: skelShimmer 1.25s linear infinite;
+}
+.skel.skel-dark {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0.16) 45%, rgba(255, 255, 255, 0.06) 90%);
+  background-size: 840px 100%;
+}
+.skel.skel-pill {
+  border-radius: 999px;
+}
+.skel-table {
+  padding: 0.25rem 1.15rem 1rem;
+}
+.skel-table-head,
+.skel-table-row {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  padding: 0.85rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.skel-table-head .skel-th {
+  height: 10px;
+}
+.skel-table-row:last-child {
+  border-bottom: 0;
+}
+.skel-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+.skel-box {
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.skel-inbox-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+@media (prefers-reduced-motion: reduce) {
+  .skel { animation: none; }
+}
+
+/* Suave aparición del contenido al cambiar de pestaña (sin parpadeo del layout) */
+.portal-content > * {
+  animation: contentSoftIn 0.16s ease-out both;
+}
+@keyframes contentSoftIn {
+  from { opacity: 0.4; }
+  to { opacity: 1; }
+}
+
 .mt-1 { margin-top: 0.5rem; }
 .mt-2 { margin-top: 1rem; }
 .mt-3 { margin-top: 1.25rem; }
