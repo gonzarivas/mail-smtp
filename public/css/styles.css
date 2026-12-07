@@ -4275,6 +4275,101 @@ table.data-table tbody tr:last-child td {
   color: var(--accent);
 }
 
+/* Bulk Forwarding Toolbar & Inline Row Toggles */
+.bulk-fwd-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.75rem 1.15rem;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--line);
+}
+.bulk-fwd-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.bulk-fwd-form {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  flex: 1;
+  justify-content: flex-end;
+}
+.bulk-fwd-form input[type="email"] {
+  min-width: 240px;
+  max-width: 300px;
+  height: 34px;
+  padding: 0.32rem 0.65rem;
+  font-size: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+}
+.bulk-fwd-chk {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--ink-soft);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.fwd-cell-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.switch.switch-sm {
+  width: 34px;
+  height: 19px;
+}
+.switch.switch-sm .switch-track::after {
+  width: 13px;
+  height: 13px;
+  top: 3px;
+  left: 3px;
+}
+.switch.switch-sm input:checked + .switch-track::after {
+  transform: translateX(15px);
+}
+.fwd-opt-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+.opt-pill {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.18rem 0.52rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+.opt-pill.on {
+  background: rgba(16, 185, 129, 0.1);
+  border-color: rgba(16, 185, 129, 0.32);
+  color: #047857;
+}
+.opt-pill.off {
+  background: var(--surface-muted);
+  border-color: var(--line);
+  color: var(--muted);
+}
+.opt-pill:hover {
+  filter: brightness(0.96);
+}
+
 .mt-1 { margin-top: 0.5rem; }
 .mt-2 { margin-top: 1rem; }
 .mt-3 { margin-top: 1.25rem; }

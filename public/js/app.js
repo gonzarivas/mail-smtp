@@ -94,7 +94,11 @@ const state = {
     selectedMsgId: null,
     selectedMsg: null,
     inboxFilterAlias: '',
-    rowAction: null, // { kind: 'alias-del' | 'mb-pw' | 'mb-del', email }
+    rowAction: null, // { kind: 'alias-del' | 'mb-pw' | 'mb-del' | 'mb-fwd', email }
+    selectedMailboxes: [],
+    bulkForwardTo: '',
+    bulkReverseAlias: true,
+    bulkTagSubject: true,
     restoreReport: null,
     backupJsonText: '',
   },
@@ -4392,18 +4396,49 @@ function renderMailboxesHub(o, s) {
         <div class="card-header">
           <div>
             <h2>Buzones reales (${h.mailboxes.length})</h2>
-            <p>Cuentas activas detectadas en tu servidor y respaldadas para migración.</p>
+            <p>Activa o desactiva Forwarding, Reverse Alias y Etiquetado de asunto por buzón o en lote seleccionando varios.</p>
           </div>
           <button type="button" class="btn btn-secondary btn-sm" data-action="hub-refresh">${ICONS.refresh} Actualizar</button>
         </div>
-        ${h.mailboxes.length ? `
+        ${h.mailboxes.length ? (() => {
+          const allMbEmails = h.mailboxes.map((m) => m.email);
+          const selectedSet = new Set((h.selectedMailboxes || []).filter((em) => allMbEmails.includes(em)));
+          const selectedCount = selectedSet.size;
+          const allChecked = allMbEmails.length > 0 && selectedCount === allMbEmails.length;
+          return `
+          <div class="bulk-fwd-bar">
+            <div class="bulk-fwd-left">
+              <span class="badge ${selectedCount ? 'badge-info' : 'badge-neutral'}">${selectedCount} de ${allMbEmails.length} seleccionados</span>
+              ${selectedCount < allMbEmails.length
+                ? `<button type="button" class="btn btn-secondary btn-sm" data-mb-select-btn="all">Seleccionar todos</button>`
+                : `<button type="button" class="btn btn-secondary btn-sm" data-mb-select-btn="none">Quitar selección</button>`}
+            </div>
+            <form id="hub-bulk-fwd-form" class="bulk-fwd-form">
+              <input id="hub-bulk-fwd-to" name="forwardTo" type="email" value="${esc(h.bulkForwardTo || defaultForward)}" placeholder="Reenviar seleccionados a (ej. jose@dominio.com)" />
+              <label class="bulk-fwd-chk">
+                <input type="checkbox" id="hub-bulk-reverse" ${h.bulkReverseAlias !== false ? 'checked' : ''} /> Reverse Alias
+              </label>
+              <label class="bulk-fwd-chk">
+                <input type="checkbox" id="hub-bulk-tag" ${h.bulkTagSubject !== false ? 'checked' : ''} /> Etiquetar asunto
+              </label>
+              <button type="submit" class="btn btn-primary btn-sm" id="hub-bulk-fwd-on" ${selectedCount ? '' : 'disabled'}>
+                ${ICONS.check} Activar Forwarding${selectedCount ? ` (${selectedCount})` : ''}
+              </button>
+              <button type="button" class="btn btn-danger btn-sm" id="hub-bulk-fwd-off" ${selectedCount ? '' : 'disabled'}>
+                Desactivar${selectedCount ? ` (${selectedCount})` : ''}
+              </button>
+            </form>
+          </div>
           <div class="table-wrap">
-            <table class="data-table">
+            <table class="data-table cpanel-mail-table">
               <thead>
                 <tr>
+                  <th style="width:36px">
+                    <input type="checkbox" id="hub-mb-select-all" aria-label="Seleccionar todos los buzones" ${allChecked ? 'checked' : ''} />
+                  </th>
                   <th>Correo</th>
                   <th>Forwarding</th>
-                  <th>Backup clave</th>
+                  <th>Opciones activas</th>
                   <th style="text-align:right">Acciones</th>
                 </tr>
               </thead>
@@ -4411,27 +4446,43 @@ function renderMailboxesHub(o, s) {
                 ${h.mailboxes.map((m) => {
                   const isActiveSender = s.fromEmail && s.fromEmail.toLowerCase() === m.email;
                   const rowOpen = h.rowAction && h.rowAction.email === m.email;
+                  const isChecked = selectedSet.has(m.email);
                   return `
-                    <tr>
+                    <tr class="${isActiveSender ? 'row-active-smtp' : ''}">
+                      <td>
+                        <input type="checkbox" data-mb-select="${esc(m.email)}" aria-label="Seleccionar ${esc(m.email)}" ${isChecked ? 'checked' : ''} />
+                      </td>
                       <td>
                         <div class="copy-cell">
                           <strong class="mono-cell">${esc(m.email)}</strong>
                           ${isActiveSender ? '<span class="badge badge-ok">Emisor SMTP</span>' : ''}
+                          ${!m.hasSavedPassword ? '<span class="badge badge-neutral" title="Cambia la clave una vez para habilitar lectura IMAP y forwarding">Sin clave guardada</span>' : ''}
                         </div>
                       </td>
                       <td>
-                        ${m.forwardActive && m.forwardTo
-                          ? `<span class="badge badge-info" title="${m.forwardReverseAlias ? 'Reverse Alias activo: al responder sale como ' + esc(m.email) : 'Reenvío directo'}">→ ${esc(m.forwardTo)}${m.forwardReverseAlias ? ' · Reverse' : ''}</span>`
-                          : '<span style="color:var(--muted-light);font-size:.78rem">Desactivado</span>'}
+                        <div class="fwd-cell-toggle">
+                          <label class="switch switch-sm" title="${m.forwardActive ? 'Desactivar Forwarding' : (m.forwardTo ? 'Activar Forwarding hacia ' + esc(m.forwardTo) : 'Configurar Forwarding')}">
+                            <input type="checkbox" data-mb-toggle-fwd="${esc(m.email)}" data-has-dest="${m.forwardTo ? '1' : '0'}" ${m.forwardActive ? 'checked' : ''} />
+                            <span class="switch-track"></span>
+                          </label>
+                          ${m.forwardTo
+                            ? `<span class="mono-cell" style="font-size:.76rem;color:${m.forwardActive ? 'var(--ink)' : 'var(--muted-light)'}">→ ${esc(m.forwardTo)}</span>`
+                            : '<span style="color:var(--muted-light);font-size:.76rem">Sin destino</span>'}
+                        </div>
                       </td>
                       <td>
-                        ${m.hasSavedPassword
-                          ? '<span class="badge badge-ok">Lista para migrar</span>'
-                          : '<span class="badge badge-neutral">Solo servidor</span>'}
+                        <div class="fwd-opt-pills">
+                          <button type="button" class="opt-pill ${m.forwardReverseAlias !== false ? 'on' : 'off'}" data-mb-toggle-opt="reverseAlias" data-email="${esc(m.email)}" data-next="${m.forwardReverseAlias !== false ? '0' : '1'}" title="Click para activar o desactivar Reverse Alias">
+                            Reverse Alias: ${m.forwardReverseAlias !== false ? 'ON' : 'OFF'}
+                          </button>
+                          <button type="button" class="opt-pill ${m.forwardTagSubject !== false ? 'on' : 'off'}" data-mb-toggle-opt="tagSubject" data-email="${esc(m.email)}" data-next="${m.forwardTagSubject !== false ? '0' : '1'}" title="Click para activar o desactivar etiqueta [buzon@dominio] en el asunto">
+                            Asunto: ${m.forwardTagSubject !== false ? 'ON' : 'OFF'}
+                          </button>
+                        </div>
                       </td>
-                      <td style="text-align:right">
+                      <td class="cpanel-actions-cell" style="text-align:right">
                         <div class="confirm-inline">
-                          <button type="button" class="btn btn-soft btn-sm" data-hub-row="mb-fwd" data-email="${esc(m.email)}" title="Activar o editar reenvío automático con Reverse Alias">Forwarding</button>
+                          <button type="button" class="btn btn-soft btn-sm" data-hub-row="mb-fwd" data-email="${esc(m.email)}" title="Editar destino y opciones de reenvío">Forwarding</button>
                           <button type="button" class="btn btn-secondary btn-sm" data-hub-row="mb-pw" data-email="${esc(m.email)}">Clave</button>
                           <button type="button" class="btn btn-danger btn-sm" data-hub-row="mb-del" data-email="${esc(m.email)}">Eliminar</button>
                         </div>
@@ -4439,7 +4490,7 @@ function renderMailboxesHub(o, s) {
                     </tr>
                     ${rowOpen ? `
                       <tr class="row-action-panel">
-                        <td colspan="4">
+                        <td colspan="5">
                           ${h.rowAction.kind === 'mb-fwd' ? `
                             <form class="inline-row-form" data-hub-mb-fwd-form="${esc(m.email)}" style="flex-wrap:wrap;gap:.55rem">
                               <strong style="font-size:.8rem">Forwarding de <code>${esc(m.email)}</code> →</strong>
@@ -4476,7 +4527,8 @@ function renderMailboxesHub(o, s) {
               </tbody>
             </table>
           </div>
-        ` : `
+          `;
+        })() : `
           <div class="empty-state">
             <div class="empty-state-ico">${ICONS.mail}</div>
             <h3>Sin buzones registrados</h3>
@@ -6137,6 +6189,157 @@ function bindMailboxesHub() {
         toast(err.message, 'error');
       }
     });
+  });
+
+  // Quick 1-click switch for Forwarding ON/OFF per mailbox row
+  app.querySelectorAll('[data-mb-toggle-fwd]').forEach((chk) => {
+    chk.addEventListener('change', async () => {
+      const email = chk.dataset.mbToggleFwd;
+      const hasDest = chk.dataset.hasDest === '1';
+      const nextActive = chk.checked;
+      if (nextActive && !hasDest) {
+        chk.checked = false;
+        state.hub.rowAction = { kind: 'mb-fwd', email };
+        renderDashboard();
+        toast(`Escribe el correo destino para activar Forwarding en ${email}`);
+        return;
+      }
+      chk.disabled = true;
+      try {
+        await api(`/api/mailboxes/${encodeURIComponent(email)}/forwarding`, {
+          method: 'PATCH',
+          body: JSON.stringify({ active: nextActive }),
+        });
+        toast(nextActive ? `Forwarding activado para ${email}` : `Forwarding desactivado para ${email}`);
+        await loadMailboxesHub();
+      } catch (err) {
+        chk.disabled = false;
+        chk.checked = !nextActive;
+        toast(err.message, 'error');
+      }
+    });
+  });
+
+  // Quick 1-click toggles for Reverse Alias & Tag Subject per mailbox row
+  app.querySelectorAll('[data-mb-toggle-opt]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const field = btn.dataset.mbToggleOpt; // reverseAlias | tagSubject
+      const email = btn.dataset.email;
+      const nextVal = btn.dataset.next === '1';
+      btn.disabled = true;
+      try {
+        await api(`/api/mailboxes/${encodeURIComponent(email)}/forwarding`, {
+          method: 'PATCH',
+          body: JSON.stringify({ [field]: nextVal }),
+        });
+        const lbl = field === 'reverseAlias' ? 'Reverse Alias' : 'Etiquetar asunto';
+        toast(`${lbl} ${nextVal ? 'activado' : 'desactivado'} en ${email}`);
+        await loadMailboxesHub();
+      } catch (err) {
+        btn.disabled = false;
+        toast(err.message, 'error');
+      }
+    });
+  });
+
+  // Mailbox selection checkboxes (for bulk forwarding)
+  document.getElementById('hub-mb-select-all')?.addEventListener('change', (e) => {
+    state.hub.selectedMailboxes = e.target.checked
+      ? (state.hub.mailboxes || []).map((m) => m.email)
+      : [];
+    renderDashboard();
+  });
+
+  app.querySelectorAll('[data-mb-select-btn]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.hub.selectedMailboxes =
+        btn.dataset.mbSelectBtn === 'all'
+          ? (state.hub.mailboxes || []).map((m) => m.email)
+          : [];
+      renderDashboard();
+    });
+  });
+
+  app.querySelectorAll('[data-mb-select]').forEach((chk) => {
+    chk.addEventListener('change', () => {
+      const em = chk.dataset.mbSelect;
+      const set = new Set(state.hub.selectedMailboxes || []);
+      if (chk.checked) set.add(em);
+      else set.delete(em);
+      state.hub.selectedMailboxes = [...set];
+      renderDashboard();
+    });
+  });
+
+  document.getElementById('hub-bulk-fwd-to')?.addEventListener('input', (e) => {
+    state.hub.bulkForwardTo = e.target.value;
+  });
+  document.getElementById('hub-bulk-reverse')?.addEventListener('change', (e) => {
+    state.hub.bulkReverseAlias = e.target.checked;
+  });
+  document.getElementById('hub-bulk-tag')?.addEventListener('change', (e) => {
+    state.hub.bulkTagSubject = e.target.checked;
+  });
+
+  document.getElementById('hub-bulk-fwd-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const emails = (state.hub.selectedMailboxes || []).filter((em) =>
+      (state.hub.mailboxes || []).some((m) => m.email === em)
+    );
+    const forwardTo = String(document.getElementById('hub-bulk-fwd-to')?.value || '').trim();
+    const reverseAlias = Boolean(document.getElementById('hub-bulk-reverse')?.checked);
+    const tagSubject = Boolean(document.getElementById('hub-bulk-tag')?.checked);
+    if (!emails.length) {
+      toast('Selecciona al menos un buzón con el check', 'error');
+      return;
+    }
+    if (!forwardTo) {
+      toast('Escribe el correo destino para el reenvío', 'error');
+      document.getElementById('hub-bulk-fwd-to')?.focus();
+      return;
+    }
+    const btn = document.getElementById('hub-bulk-fwd-on');
+    setBtnLoading(btn, true, 'Activando…');
+    try {
+      const res = await api('/api/mailboxes/forwarding/bulk', {
+        method: 'POST',
+        body: JSON.stringify({ emails, forwardTo, active: true, reverseAlias, tagSubject }),
+      });
+      if (res.errors?.length) {
+        toast(`Activado en ${res.count} buzón(es). ${res.errors.length} omitido(s): ${res.errors[0].error}`, 'error');
+      } else {
+        toast(`Forwarding activado en ${res.count} buzón(es) → ${forwardTo}`);
+      }
+      state.hub.selectedMailboxes = [];
+      await loadMailboxesHub();
+    } catch (err) {
+      setBtnLoading(btn, false);
+      toast(err.message, 'error');
+    }
+  });
+
+  document.getElementById('hub-bulk-fwd-off')?.addEventListener('click', async () => {
+    const emails = (state.hub.selectedMailboxes || []).filter((em) =>
+      (state.hub.mailboxes || []).some((m) => m.email === em)
+    );
+    if (!emails.length) {
+      toast('Selecciona al menos un buzón', 'error');
+      return;
+    }
+    const btn = document.getElementById('hub-bulk-fwd-off');
+    setBtnLoading(btn, true, 'Desactivando…');
+    try {
+      const res = await api('/api/mailboxes/forwarding/bulk', {
+        method: 'POST',
+        body: JSON.stringify({ emails, active: false }),
+      });
+      toast(`Forwarding desactivado en ${res.count} buzón(es)`);
+      state.hub.selectedMailboxes = [];
+      await loadMailboxesHub();
+    } catch (err) {
+      setBtnLoading(btn, false);
+      toast(err.message, 'error');
+    }
   });
 
   app.querySelectorAll('[data-hub-mb-pw-form]').forEach((form) => {

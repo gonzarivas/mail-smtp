@@ -265,6 +265,49 @@ router.post('/restore', async (req, res) => {
 });
 
 /* ============================================================================
+   BULK FORWARDING FOR REAL MAILBOXES
+   ============================================================================ */
+router.post('/forwarding/bulk', (req, res) => {
+  const schema = z.object({
+    emails: z.array(z.string().email()).min(1).max(200),
+    forwardTo: z.union([z.string().email(), z.literal('')]).optional(),
+    active: z.boolean().optional(),
+    tagSubject: z.boolean().optional(),
+    reverseAlias: z.boolean().optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Selecciona al menos un buzón y un correo destino (forwardTo) válido' });
+  }
+  const { emails, forwardTo, active, tagSubject, reverseAlias } = parsed.data;
+  const updated = [];
+  const errors = [];
+  for (const em of emails) {
+    try {
+      const r = updateMailboxForwarding({
+        email: em,
+        forwardTo,
+        active,
+        tagSubject,
+        reverseAlias,
+      });
+      updated.push(r);
+    } catch (err) {
+      errors.push({ email: em, error: err.message });
+    }
+  }
+  if (updated.length) {
+    syncIdleWatchers();
+  }
+  res.json({
+    ok: errors.length === 0 || updated.length > 0,
+    count: updated.length,
+    updated,
+    errors,
+  });
+});
+
+/* ============================================================================
    REAL MAILBOX IMAP READER & MUTATIONS (KEEP LAST SO NAMED ROUTES MATCH FIRST)
    ============================================================================ */
 router.get('/:email/folders', async (req, res) => {
