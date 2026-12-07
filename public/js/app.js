@@ -984,84 +984,6 @@ function getApiOperations() {
         { name: 'fallbackPassword', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Contraseña de respaldo si el backup se exportó sin contraseñas.' },
       ],
     },
-    {
-      id: 'list-domains',
-      group: 'Dominios',
-      label: 'Listar dominios',
-      method: 'GET',
-      path: '/api/domains',
-      description: 'Lista todos los dominios configurados, cuál está activo, sus contadores de buzones/máscaras y estado DKIM.',
-      payload: null,
-      response: {
-        activeDomain: dom,
-        domains: [{ domain: dom, active: true, fromEmail: from, mailboxesCount: 1, aliasesCount: 5, dkimReady: true }],
-      },
-      fields: [
-        { name: '(sin parámetros)', type: '—', req: '—', reqKind: 'neutral', desc: 'Devuelve todos los dominios registrados y el dominio activo.' },
-      ],
-    },
-    {
-      id: 'add-domain',
-      group: 'Dominios',
-      label: 'Agregar dominio',
-      method: 'POST',
-      path: '/api/domains',
-      description: 'Agrega un nuevo dominio de correo, aprovisiona automáticamente su buzón emisor, genera su clave DKIM RSA 2048 y opcionalmente lo activa.',
-      payload: {
-        domain: 'nuevodominio.com',
-        fromLocalPart: 'noreply',
-        fromName: 'Nueva Marca',
-        activate: true,
-      },
-      response: {
-        ok: true,
-        domain: 'nuevodominio.com',
-        fromEmail: 'noreply@nuevodominio.com',
-        active: true,
-        dkimGenerated: true,
-      },
-      fields: [
-        { name: 'domain', type: 'string', req: 'Requerido', reqKind: 'info', desc: 'Nombre del nuevo dominio o subdominio (ej. nuevodominio.com).' },
-        { name: 'fromLocalPart', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Usuario del buzón remitente por defecto (default: "noreply").' },
-        { name: 'fromName', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Nombre visible al enviar correos desde este dominio.' },
-        { name: 'password', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Clave para el buzón inicial (si se omite, se autogenera una clave segura).' },
-        { name: 'activate', type: 'boolean', req: 'Opcional', reqKind: 'neutral', desc: 'true lo deja seleccionado como dominio activo (default: true).' },
-      ],
-    },
-    {
-      id: 'activate-domain',
-      group: 'Dominios',
-      label: 'Seleccionar dominio',
-      method: 'POST',
-      path: `/api/domains/${dom}/activate`,
-      description: 'Cambia el dominio activo de trabajo para envíos por defecto, panel DNS y creación de máscaras.',
-      payload: {},
-      response: { ok: true, domain: dom, fromEmail: from, activeDomain: dom },
-      fields: [
-        { name: ':domain (URL)', type: 'string', req: 'Requerido', reqKind: 'info', desc: 'Dominio previamente agregado que deseas activar.' },
-      ],
-    },
-    {
-      id: 'delete-domain',
-      group: 'Dominios',
-      label: 'Eliminar dominio (+ todo)',
-      method: 'DELETE',
-      path: '/api/domains/nuevodominio.com',
-      description: 'Elimina el dominio junto con TODOS sus buzones, máscaras, claves DKIM y mensajes recibidos del servidor.',
-      payload: null,
-      response: {
-        ok: true,
-        deletedDomain: 'nuevodominio.com',
-        mailboxesDeleted: 2,
-        aliasesDeleted: 10,
-        messagesDeleted: 4,
-        dkimRemoved: true,
-        nextActiveDomain: dom,
-      },
-      fields: [
-        { name: ':domain (URL)', type: 'string', req: 'Requerido', reqKind: 'info', desc: 'Dominio a borrar por completo con toda su configuración de correo.' },
-      ],
-    },
   ];
 }
 
@@ -1305,6 +1227,14 @@ function renderDeliverabilityPanel(check) {
                         <div class="diag-fix-val" title="${esc(item.suggestedValue)}">${esc(item.suggestedValue)}</div>
                         <button type="button" class="btn btn-secondary btn-sm" data-copy-text="${esc(item.suggestedValue)}">${ICONS.copy} Copiar</button>
                       </div>
+                    ` : ''}
+                    ${Array.isArray(item.howto) && item.howto.length ? `
+                      <details class="howto-panel">
+                        <summary class="howto-btn">${esc(item.howtoTitle || 'Cómo hacerlo')}</summary>
+                        <ol class="howto-steps">
+                          ${item.howto.map((step) => `<li>${esc(step)}</li>`).join('')}
+                        </ol>
+                      </details>
                     ` : ''}
                   </div>
                 ` : ''}
@@ -2083,8 +2013,8 @@ function renderWizard() {
             </div>
           </div>
 
-          <div class="toggle-list">
-            ${isCoolify || deploy.hasSmtpPass ? `
+          ${isCoolify || deploy.hasSmtpPass ? `
+            <div class="toggle-list">
               <label class="toggle-row" for="useEnvPass">
                 <span class="toggle-info">
                   <strong>Usar contraseña del entorno</strong>
@@ -2095,19 +2025,9 @@ function renderWizard() {
                   <span class="switch-track"></span>
                 </span>
               </label>
-            ` : ''}
-
-            <label class="toggle-row" for="smtpSecure">
-              <span class="toggle-info">
-                <strong>TLS implícito (SMTPS)</strong>
-                <span>Actívalo únicamente si tu servidor usa conexión segura directa en el puerto 465.</span>
-              </span>
-              <span class="switch">
-                <input type="checkbox" id="smtpSecure" ${w.smtpSecure ? 'checked' : ''} />
-                <span class="switch-track"></span>
-              </span>
-            </label>
-          </div>
+            </div>
+          ` : ''}
+          <input type="hidden" id="smtpSecure" value="0" />
         `}
 
         ${w.verified ? `
@@ -4927,7 +4847,7 @@ function renderMailboxesHub(o, s) {
         <div class="card-header">
           <div>
             <h2>Buzones reales (${h.mailboxes.length})</h2>
-            <p>Activa o desactiva Forwarding, Reverse Alias y Etiquetado de asunto por buzón o en lote seleccionando varios.</p>
+            <p>Gestiona reenvío, lectura de bandeja y contraseña de cada correo. Marca varios para aplicar cambios en lote.</p>
           </div>
           <button type="button" class="btn btn-secondary btn-sm" data-action="hub-refresh">${ICONS.refresh} Actualizar</button>
         </div>
@@ -4939,38 +4859,46 @@ function renderMailboxesHub(o, s) {
           return `
           <div class="bulk-fwd-bar">
             <div class="bulk-fwd-left">
-              <span class="badge ${selectedCount ? 'badge-info' : 'badge-neutral'}">${selectedCount} de ${allMbEmails.length} seleccionados</span>
+              <span class="bulk-fwd-caption">Selección</span>
+              <span class="badge ${selectedCount ? 'badge-info' : 'badge-neutral'}">${selectedCount}/${allMbEmails.length}</span>
               ${selectedCount < allMbEmails.length
                 ? `<button type="button" class="btn btn-secondary btn-sm" data-mb-select-btn="all">Seleccionar todos</button>`
                 : `<button type="button" class="btn btn-secondary btn-sm" data-mb-select-btn="none">Quitar selección</button>`}
             </div>
             <form id="hub-bulk-fwd-form" class="bulk-fwd-form">
-              <input id="hub-bulk-fwd-to" name="forwardTo" type="email" value="${esc(h.bulkForwardTo || defaultForward)}" placeholder="Reenviar seleccionados a (ej. jose@dominio.com)" />
-              <label class="bulk-fwd-chk">
-                <input type="checkbox" id="hub-bulk-reverse" ${h.bulkReverseAlias !== false ? 'checked' : ''} /> Reverse Alias
+              <span class="bulk-fwd-caption">Reenvío en lote</span>
+              <input id="hub-bulk-fwd-to" name="forwardTo" type="email" value="${esc(h.bulkForwardTo || defaultForward)}" placeholder="destino@ejemplo.com" />
+              <label class="bulk-fwd-chk" title="Las respuestas saldrán como el buzón original">
+                <input type="checkbox" id="hub-bulk-reverse" ${h.bulkReverseAlias !== false ? 'checked' : ''} /> Responder como buzón
               </label>
-              <label class="bulk-fwd-chk">
-                <input type="checkbox" id="hub-bulk-tag" ${h.bulkTagSubject !== false ? 'checked' : ''} /> Etiquetar asunto
+              <label class="bulk-fwd-chk" title="Añade [buzon@dominio] al asunto al reenviar">
+                <input type="checkbox" id="hub-bulk-tag" ${h.bulkTagSubject !== false ? 'checked' : ''} /> Marcar asunto
               </label>
-              <button type="submit" class="btn btn-primary btn-sm" id="hub-bulk-fwd-on" ${selectedCount ? '' : 'disabled'}>
-                ${ICONS.check} Activar Forwarding${selectedCount ? ` (${selectedCount})` : ''}
+              <button type="submit" class="btn btn-primary btn-sm" id="hub-bulk-fwd-on" ${selectedCount ? '' : 'disabled'} title="Activa el reenvío en los buzones marcados">
+                ${ICONS.check} Activar reenvío${selectedCount ? ` (${selectedCount})` : ''}
               </button>
-              <button type="button" class="btn btn-danger btn-sm" id="hub-bulk-fwd-off" ${selectedCount ? '' : 'disabled'}>
-                Desactivar${selectedCount ? ` (${selectedCount})` : ''}
+              <button type="button" class="btn btn-danger btn-sm" id="hub-bulk-fwd-off" ${selectedCount ? '' : 'disabled'} title="Apaga el reenvío en los buzones marcados">
+                Apagar reenvío${selectedCount ? ` (${selectedCount})` : ''}
               </button>
             </form>
           </div>
+          <div class="mb-legend">
+            <span><strong>Leer</strong> · abre la bandeja del buzón</span>
+            <span><strong>Reenviar</strong> · define a dónde van los correos entrantes</span>
+            <span><strong>Clave</strong> · cambia o guarda la contraseña</span>
+            <span><strong>Borrar</strong> · elimina el buzón del servidor</span>
+          </div>
           <div class="table-wrap">
-            <table class="data-table cpanel-mail-table">
+            <table class="data-table mb-mail-table">
               <thead>
                 <tr>
                   <th style="width:36px">
                     <input type="checkbox" id="hub-mb-select-all" aria-label="Seleccionar todos los buzones" ${allChecked ? 'checked' : ''} />
                   </th>
-                  <th>Correo</th>
-                  <th>Forwarding</th>
-                  <th>Opciones activas</th>
-                  <th style="text-align:right">Acciones</th>
+                  <th>Buzón</th>
+                  <th>Reenvío</th>
+                  <th>Al reenviar</th>
+                  <th>Acciones</th>
                 </tr>
               </thead>
               <tbody>
@@ -4978,45 +4906,73 @@ function renderMailboxesHub(o, s) {
                   const isActiveSender = s.fromEmail && s.fromEmail.toLowerCase() === m.email;
                   const rowOpen = h.rowAction && h.rowAction.email === m.email;
                   const isChecked = selectedSet.has(m.email);
+                  const fwdOn = Boolean(m.forwardActive && m.forwardTo);
                   return `
-                    <tr class="${isActiveSender ? 'row-active-smtp' : ''}">
+                    <tr class="${isActiveSender ? 'row-active-smtp' : ''}${rowOpen ? ' row-is-open' : ''}">
                       <td>
                         <input type="checkbox" data-mb-select="${esc(m.email)}" aria-label="Seleccionar ${esc(m.email)}" ${isChecked ? 'checked' : ''} />
                       </td>
                       <td>
-                        <div class="copy-cell">
+                        <div class="mb-identity">
                           <strong class="mono-cell">${esc(m.email)}</strong>
-                          ${isActiveSender ? '<span class="badge badge-ok">Emisor SMTP</span>' : ''}
-                          ${!m.hasSavedPassword ? '<span class="badge badge-neutral" title="Cambia la clave una vez para habilitar lectura IMAP y forwarding">Sin clave guardada</span>' : ''}
+                          <div class="mb-tags">
+                            ${isActiveSender ? '<span class="badge badge-ok">Emisor SMTP</span>' : ''}
+                            ${m.hasSavedPassword
+                              ? '<span class="badge badge-neutral">Clave lista</span>'
+                              : '<span class="badge badge-warn" title="Guarda una clave para poder leer la bandeja">Falta clave</span>'}
+                          </div>
                         </div>
                       </td>
                       <td>
-                        <div class="fwd-cell-toggle">
-                          <label class="switch switch-sm" title="${m.forwardActive ? 'Desactivar Forwarding' : (m.forwardTo ? 'Activar Forwarding hacia ' + esc(m.forwardTo) : 'Configurar Forwarding')}">
+                        <div class="mb-fwd-status ${fwdOn ? 'is-on' : 'is-off'}">
+                          <label class="switch switch-sm" title="${fwdOn ? 'Apagar reenvío' : (m.forwardTo ? 'Encender reenvío' : 'Configura un destino con Reenviar')}">
                             <input type="checkbox" data-mb-toggle-fwd="${esc(m.email)}" data-has-dest="${m.forwardTo ? '1' : '0'}" ${m.forwardActive ? 'checked' : ''} />
                             <span class="switch-track"></span>
                           </label>
-                          ${m.forwardTo
-                            ? `<span class="mono-cell" style="font-size:.76rem;color:${m.forwardActive ? 'var(--ink)' : 'var(--muted-light)'}">→ ${esc(m.forwardTo)}</span>`
-                            : '<span style="color:var(--muted-light);font-size:.76rem">Sin destino</span>'}
+                          <div class="mb-fwd-copy">
+                            <span class="mb-fwd-state">${fwdOn ? 'Activo' : 'Apagado'}</span>
+                            ${m.forwardTo
+                              ? `<span class="mb-fwd-dest" title="${esc(m.forwardTo)}">→ ${esc(m.forwardTo)}</span>`
+                              : '<span class="mb-fwd-dest muted">Sin destino</span>'}
+                          </div>
                         </div>
                       </td>
                       <td>
-                        <div class="fwd-opt-pills">
-                          <button type="button" class="opt-pill ${m.forwardReverseAlias !== false ? 'on' : 'off'}" data-mb-toggle-opt="reverseAlias" data-email="${esc(m.email)}" data-next="${m.forwardReverseAlias !== false ? '0' : '1'}" title="Click para activar o desactivar Reverse Alias">
-                            Reverse Alias: ${m.forwardReverseAlias !== false ? 'ON' : 'OFF'}
+                        <div class="mb-opt-list">
+                          <button type="button" class="mb-opt ${m.forwardReverseAlias !== false ? 'on' : 'off'}" data-mb-toggle-opt="reverseAlias" data-email="${esc(m.email)}" data-next="${m.forwardReverseAlias !== false ? '0' : '1'}" title="Si está ON, al responder un reenvío el correo sale como este buzón">
+                            <span class="mb-opt-dot"></span>
+                            <span class="mb-opt-text">
+                              <strong>Responder como buzón</strong>
+                              <small>${m.forwardReverseAlias !== false ? 'Activado' : 'Desactivado'}</small>
+                            </span>
                           </button>
-                          <button type="button" class="opt-pill ${m.forwardTagSubject !== false ? 'on' : 'off'}" data-mb-toggle-opt="tagSubject" data-email="${esc(m.email)}" data-next="${m.forwardTagSubject !== false ? '0' : '1'}" title="Click para activar o desactivar etiqueta [buzon@dominio] en el asunto">
-                            Asunto: ${m.forwardTagSubject !== false ? 'ON' : 'OFF'}
+                          <button type="button" class="mb-opt ${m.forwardTagSubject !== false ? 'on' : 'off'}" data-mb-toggle-opt="tagSubject" data-email="${esc(m.email)}" data-next="${m.forwardTagSubject !== false ? '0' : '1'}" title="Si está ON, el asunto del reenvío incluye [buzon@dominio]">
+                            <span class="mb-opt-dot"></span>
+                            <span class="mb-opt-text">
+                              <strong>Marcar asunto</strong>
+                              <small>${m.forwardTagSubject !== false ? 'Activado' : 'Desactivado'}</small>
+                            </span>
                           </button>
                         </div>
                       </td>
-                      <td class="cpanel-actions-cell" style="text-align:right">
-                        <div class="confirm-inline">
-                          ${m.hasSavedPassword ? `<button type="button" class="btn btn-secondary btn-sm" data-open-mb-inbox="${esc(m.email)}" title="Abrir y leer bandeja IMAP de este buzón">Bandeja</button>` : ''}
-                          <button type="button" class="btn btn-soft btn-sm" data-hub-row="mb-fwd" data-email="${esc(m.email)}" title="Editar destino y opciones de reenvío">Forwarding</button>
-                          <button type="button" class="btn btn-secondary btn-sm" data-hub-row="mb-pw" data-email="${esc(m.email)}">Clave</button>
-                          <button type="button" class="btn btn-danger btn-sm" data-hub-row="mb-del" data-email="${esc(m.email)}">Eliminar</button>
+                      <td>
+                        <div class="mb-actions" role="group" aria-label="Acciones de ${esc(m.email)}">
+                          ${m.hasSavedPassword
+                            ? `<button type="button" class="mb-action" data-open-mb-inbox="${esc(m.email)}" title="Abrir bandeja de entrada de este buzón">
+                                ${ICONS.inbox}<span>Leer</span>
+                              </button>`
+                            : `<button type="button" class="mb-action is-disabled" disabled title="Guarda una clave primero para poder leer la bandeja">
+                                ${ICONS.inbox}<span>Leer</span>
+                              </button>`}
+                          <button type="button" class="mb-action is-primary" data-hub-row="mb-fwd" data-email="${esc(m.email)}" title="Configurar a qué correo se reenvían los mensajes entrantes">
+                            ${ICONS.mail}<span>Reenviar</span>
+                          </button>
+                          <button type="button" class="mb-action" data-hub-row="mb-pw" data-email="${esc(m.email)}" title="Cambiar o guardar la contraseña del buzón">
+                            ${ICONS.key}<span>Clave</span>
+                          </button>
+                          <button type="button" class="mb-action is-danger" data-hub-row="mb-del" data-email="${esc(m.email)}" title="Eliminar este buzón del servidor">
+                            ${ICONS.trash}<span>Borrar</span>
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -5024,31 +4980,58 @@ function renderMailboxesHub(o, s) {
                       <tr class="row-action-panel">
                         <td colspan="5">
                           ${h.rowAction.kind === 'mb-fwd' ? `
-                            <form class="inline-row-form" data-hub-mb-fwd-form="${esc(m.email)}" style="flex-wrap:wrap;gap:.55rem">
-                              <strong style="font-size:.8rem">Forwarding de <code>${esc(m.email)}</code> →</strong>
-                              <input name="forwardTo" type="email" value="${esc(m.forwardTo || '')}" placeholder="destino@ejemplo.com" style="min-width:220px" />
-                              <label style="display:inline-flex;align-items:center;gap:.35rem;font-size:.78rem;color:var(--ink-soft);cursor:pointer">
-                                <input type="checkbox" name="reverseAlias" ${m.forwardReverseAlias !== false ? 'checked' : ''} /> Reverse Alias
-                              </label>
-                              <label style="display:inline-flex;align-items:center;gap:.35rem;font-size:.78rem;color:var(--ink-soft);cursor:pointer">
-                                <input type="checkbox" name="tagSubject" ${m.forwardTagSubject !== false ? 'checked' : ''} /> Etiquetar asunto
-                              </label>
-                              <button type="submit" class="btn btn-primary btn-sm">${ICONS.check} Guardar</button>
-                              ${m.forwardActive ? `<button type="button" class="btn btn-danger btn-sm" data-hub-mb-fwd-off="${esc(m.email)}">Desactivar</button>` : ''}
-                              <button type="button" class="btn btn-secondary btn-sm" data-hub-cancel>Cancelar</button>
+                            <form class="mb-panel-form" data-hub-mb-fwd-form="${esc(m.email)}">
+                              <div class="mb-panel-head">
+                                <strong>Configurar reenvío</strong>
+                                <span>Los correos de <code>${esc(m.email)}</code> se enviarán también al destino que indiques.</span>
+                              </div>
+                              <div class="mb-panel-grid">
+                                <div class="field">
+                                  <label>Correo destino</label>
+                                  <input name="forwardTo" type="email" value="${esc(m.forwardTo || '')}" placeholder="destino@ejemplo.com" required />
+                                </div>
+                                <label class="mb-panel-check">
+                                  <input type="checkbox" name="reverseAlias" ${m.forwardReverseAlias !== false ? 'checked' : ''} />
+                                  <span><strong>Responder como este buzón</strong><small>Al contestar el reenvío, el remitente ve ${esc(m.email)}</small></span>
+                                </label>
+                                <label class="mb-panel-check">
+                                  <input type="checkbox" name="tagSubject" ${m.forwardTagSubject !== false ? 'checked' : ''} />
+                                  <span><strong>Marcar asunto</strong><small>Añade [buzón] al asunto para identificar el origen</small></span>
+                                </label>
+                              </div>
+                              <div class="mb-panel-actions">
+                                <button type="submit" class="btn btn-primary btn-sm">${ICONS.check} Guardar reenvío</button>
+                                ${m.forwardActive ? `<button type="button" class="btn btn-danger btn-sm" data-hub-mb-fwd-off="${esc(m.email)}">Apagar reenvío</button>` : ''}
+                                <button type="button" class="btn btn-secondary btn-sm" data-hub-cancel>Cancelar</button>
+                              </div>
                             </form>
                           ` : h.rowAction.kind === 'mb-pw' ? `
-                            <form class="inline-row-form" data-hub-mb-pw-form="${esc(m.email)}">
-                              <strong style="font-size:.8rem">Nueva clave para <code>${esc(m.email)}</code>:</strong>
-                              <input name="password" type="password" required minlength="6" placeholder="Nueva contraseña (mín. 6)" autocomplete="new-password" />
-                              <button type="submit" class="btn btn-primary btn-sm">${ICONS.check} Guardar</button>
-                              <button type="button" class="btn btn-secondary btn-sm" data-hub-cancel>Cancelar</button>
+                            <form class="mb-panel-form" data-hub-mb-pw-form="${esc(m.email)}">
+                              <div class="mb-panel-head">
+                                <strong>Contraseña del buzón</strong>
+                                <span>Necesaria para leer la bandeja y algunas funciones IMAP de <code>${esc(m.email)}</code>.</span>
+                              </div>
+                              <div class="mb-panel-grid">
+                                <div class="field">
+                                  <label>Nueva contraseña</label>
+                                  <input name="password" type="password" required minlength="6" placeholder="Mínimo 6 caracteres" autocomplete="new-password" />
+                                </div>
+                              </div>
+                              <div class="mb-panel-actions">
+                                <button type="submit" class="btn btn-primary btn-sm">${ICONS.check} Guardar clave</button>
+                                <button type="button" class="btn btn-secondary btn-sm" data-hub-cancel>Cancelar</button>
+                              </div>
                             </form>
                           ` : `
-                            <div class="inline-row-form">
-                              <strong style="font-size:.82rem;color:var(--danger)">¿Eliminar permanentemente <code>${esc(m.email)}</code>?</strong>
-                              <button type="button" class="btn btn-danger-solid btn-sm" data-hub-mb-del-confirm="${esc(m.email)}">Sí, eliminar</button>
-                              <button type="button" class="btn btn-secondary btn-sm" data-hub-cancel>Cancelar</button>
+                            <div class="mb-panel-form is-danger">
+                              <div class="mb-panel-head">
+                                <strong>¿Borrar este buzón?</strong>
+                                <span>Se eliminará <code>${esc(m.email)}</code> del servidor. Esta acción no se puede deshacer.</span>
+                              </div>
+                              <div class="mb-panel-actions">
+                                <button type="button" class="btn btn-danger-solid btn-sm" data-hub-mb-del-confirm="${esc(m.email)}">Sí, borrar buzón</button>
+                                <button type="button" class="btn btn-secondary btn-sm" data-hub-cancel>Cancelar</button>
+                              </div>
                             </div>
                           `}
                         </td>

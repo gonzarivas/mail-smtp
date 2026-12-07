@@ -646,10 +646,20 @@ async function verifySmtp(config) {
             ? `Tu IP (${targetIp || 'VPS'}) resuelve en reversa a "${result.ptr.records[0]}" (genérico del proveedor) en vez de "${publicMailHost}". Gmail suele mandar a spam correos desde IPs con PTR genérico.`
             : `No se detectó un Reverse DNS (PTR) apuntando a ${publicMailHost}.`,
           current: result.ptr.records[0] || null,
-          action: `En el panel de tu proveedor VPS (Contabo → Reverse DNS Management, Hetzner, DigitalOcean, etc.), asigna este PTR a la IP ${targetIp || 'de tu servidor'}:`,
+          action: 'Asigna este valor PTR a la IP de tu VPS en el panel del proveedor (no se hace por SSH ni dentro del contenedor):',
           recordType: 'PTR',
           recordName: targetIp || 'IP VPS',
           suggestedValue: publicMailHost,
+          howtoTitle: 'Cómo hacerlo (Contabo / VPS)',
+          howto: [
+            'No se cambia por consola SSH del servidor ni dentro del contenedor Docker/Coolify.',
+            'El PTR lo controla el proveedor de la IP (en tu caso Contabo, por el hostname *.contaboserver.net).',
+            'Entra al panel web de Contabo → Customer Control Panel.',
+            'Ve a Reverse DNS Management (o “PTR / Reverse DNS” de tu VPS).',
+            `Para la IP ${targetIp || 'de tu servidor'}, pon como hostname: ${publicMailHost}`,
+            'Guarda y espera (puede tardar minutos u horas en propagar). Luego vuelve a comprobar DNS aquí.',
+            'Si usas Hetzner/DigitalOcean/OVH: el mismo concepto, pero en su panel de Cloud → IP → Reverse DNS.',
+          ],
         });
       } else {
         items.push({

@@ -1,6 +1,6 @@
 const express = require('express');
 const { z } = require('zod');
-const { requireAdminOrApiKey } = require('../middleware/auth');
+const { requireAdmin } = require('../middleware/auth');
 const {
   listDomainsOverview,
   addDomain,
@@ -10,7 +10,8 @@ const {
 
 const router = express.Router();
 
-router.use(requireAdminOrApiKey);
+// Solo sesión admin del dashboard (no API key pública)
+router.use(requireAdmin);
 
 /* GET /api/domains — List all managed domains, counts, DKIM & active status */
 router.get('/', async (_req, res) => {

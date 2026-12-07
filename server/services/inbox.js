@@ -297,6 +297,28 @@ async function processIncomingMessage({ uid = null, rawSource, collectorEmail = 
   const normCollector = String(collectorEmail || '').trim().toLowerCase();
   const fwdMb = normCollector ? findStoredMailbox(normCollector) : null;
   if (fwdMb && fwdMb.forward_active && fwdMb.forward_to && fromEmail !== fwdMb.email) {
+    const forwardDest = String(fwdMb.forward_to || '').trim().toLowerCase();
+    // Evita bucle: si el destino del forwarding vuelve a escribir al buzón
+    // (p.ej. respondió al From en vez del Reply-To reverse-alias), no reenviar otra vez.
+    if (fromEmail && forwardDest && fromEmail === forwardDest) {
+      return {
+        action: 'ignored-forward-loop',
+        mailbox: fwdMb.email,
+        fromEmail,
+        forwardTo: forwardDest,
+      };
+    }
+    // Evita re-taggear mensajes que ya pasaron por este reenvío
+    const escapedMb = fwdMb.email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const alreadyTagged = new RegExp(`\\[${escapedMb}\\]`, 'i').test(subject);
+    if (alreadyTagged) {
+      return {
+        action: 'ignored-already-tagged',
+        mailbox: fwdMb.email,
+        subject,
+      };
+    }
+
     const stored = createInboxMessage({
       uid,
       mailbox: fwdMb.email,
