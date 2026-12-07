@@ -94,7 +94,7 @@ const state = {
     },
   },
   hub: {
-    subTab: 'inbox', // inbox | accounts | aliases | backup
+    subTab: 'accounts', // accounts | aliases | backup
     loaded: false,
     loading: false,
     domains: [],
@@ -106,12 +106,17 @@ const state = {
     messages: [],
     selectedMsgId: null,
     selectedMsg: null,
-    inboxFilterAlias: '',
-    inboxSource: 'collector', // 'collector' | '<real-mailbox-email>'
+    inboxKindFilter: 'all', // all | mask | real
+    inboxAddressFilter: '', // '' | alias email | real mailbox email
+    inboxFilterAlias: '', // legacy alias filter (kept in sync with address when mask)
+    inboxSource: 'collector',
     realInboxLoading: false,
+    realInboxes: {}, // { [email]: Message[] }
     realInboxMessages: [],
     realSelectedUid: null,
     realSelectedMsg: null,
+    selectedUnifiedKey: null, // mask:id | real:email:uid
+    replyComposerOpen: false,
     rowAction: null, // { kind: 'alias-del' | 'mb-pw' | 'mb-del' | 'mb-fwd', email }
     selectedMailboxes: [],
     bulkForwardTo: '',
@@ -2939,7 +2944,8 @@ async function finishSetup(btn) {
    ============================================================================ */
 const PORTAL_NAV = [
   { id: 'api', label: 'Integración API', icon: 'code', title: 'Integración API', subtitle: 'Endpoint, ejemplos listos para copiar y esquema del payload.' },
-  { id: 'mailboxes', label: 'Lista de correos', icon: 'inbox', title: 'Lista de correos', subtitle: 'Revisa tu bandeja, administra correos reales y máscaras, cada uno con su propia configuración.' },
+  { id: 'inbox', label: 'Revisar correos', icon: 'inbox', title: 'Revisar correos', subtitle: 'Bandeja unificada de máscaras y correos reales, con filtro y lectura/respuesta.' },
+  { id: 'mailboxes', label: 'Lista de correos', icon: 'mail', title: 'Lista de correos', subtitle: 'Crea y administra correos reales, máscaras y backups.' },
   { id: 'test', label: 'Correo de prueba', icon: 'send', title: 'Correo de prueba', subtitle: 'Valida que tu servidor SMTP entrega mensajes correctamente.' },
   { id: 'cpanel', label: 'cPanel Mail', icon: 'mail', title: 'cPanel Mail', subtitle: 'Conecta tu token de cPanel para gestionar buzones y DKIM directamente.', modes: ['cpanel'] },
   { id: 'dns', label: 'Dominio y DNS', icon: 'globe', title: 'Dominio y DNS', subtitle: 'Diagnóstico anti-spam en vivo y registros DNS listos para copiar del ambiente activo.', modes: ['coolify', 'custom'] },
@@ -3110,6 +3116,11 @@ function renderPortalSection(o, s) {
     `;
   }
 
+  /* --- TAB: UNIFIED INBOX --- */
+  if (state.dashTab === 'inbox') {
+    return renderInboxView(o, s);
+  }
+
   /* --- TAB: MAILBOXES & MASKED ALIASES HUB --- */
   if (state.dashTab === 'mailboxes') {
     return renderMailboxesHub(o, s);
@@ -3206,6 +3217,30 @@ function renderPortalSection(o, s) {
   if (state.dashTab === 'keys') {
     const keys = o.apiKeys || [];
     const activeCount = keys.filter((k) => !k.revoked).length;
+    const revealedPanels = Object.entries(state.revealedKeys || {})
+      .map(([id, rawKey]) => {
+        const meta = keys.find((k) => String(k.id) === String(id));
+        if (!meta || !rawKey) return '';
+        return `
+          <div class="card key-reveal-card">
+            <div class="card-body">
+              <div class="callout amber mb-2">
+                <div class="callout-ico">${ICONS.key}</div>
+                <div class="callout-body">
+                  <h3>${esc(meta.name)} · Lista para copiar</h3>
+                  <p>Esta es la clave completa. Cópiala ahora; puedes ocultarla cuando termines.</p>
+                </div>
+                <button type="button" class="icon-btn" data-hide-key="${esc(id)}" title="Ocultar clave">${ICONS.x}</button>
+              </div>
+              <div class="secret-box">
+                <code>${esc(rawKey)}</code>
+                <button type="button" class="btn btn-sm btn-copy-dark" data-copy-revealed="${esc(id)}">${ICONS.copy} Copiar</button>
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
 
     return `
       ${state.apiKeyOnce ? `
@@ -3215,7 +3250,7 @@ function renderPortalSection(o, s) {
               <div class="callout-ico">${ICONS.key}</div>
               <div class="callout-body">
                 <h3>Última clave generada · Lista para usar</h3>
-                <p>Puedes copiarla ahora o volver a verla y copiarla en cualquier momento desde la tabla de claves registradas.</p>
+                <p>Puedes copiarla ahora o volver a verla desde la tabla con el botón <strong>Ver</strong>.</p>
               </div>
               <button type="button" class="icon-btn" data-action="dismiss-key" title="Ocultar aviso">${ICONS.x}</button>
             </div>
@@ -3226,6 +3261,8 @@ function renderPortalSection(o, s) {
           </div>
         </div>
       ` : ''}
+
+      ${revealedPanels}
 
       <div class="card">
         <div class="card-header">
@@ -3249,7 +3286,7 @@ function renderPortalSection(o, s) {
               <thead>
                 <tr>
                   <th>Nombre</th>
-                  <th>Clave / Prefijo</th>
+                  <th>Clave</th>
                   <th>Permiso</th>
                   <th>Estado</th>
                   <th>Creada</th>
@@ -3259,20 +3296,20 @@ function renderPortalSection(o, s) {
               </thead>
               <tbody>
                 ${keys.map((k) => {
-                  const revealed = state.revealedKeys[k.id] || '';
+                  const revealed = Boolean(state.revealedKeys[k.id]);
                   const isSendOnly = k.scope === 'send_only';
                   return `
-                  <tr>
+                  <tr class="${revealed ? 'row-key-revealed' : ''}">
                     <td><strong style="color:var(--ink)">${esc(k.name)}</strong></td>
                     <td>
                       ${revealed
-                        ? `<code class="key-revealed-code">${esc(revealed)}</code>`
+                        ? `<span class="badge badge-warn">Visible arriba</span>`
                         : `<code>${esc(k.key_prefix)}…</code>`}
                     </td>
                     <td>
                       ${isSendOnly
-                        ? '<span class="badge badge-neutral" title="Solo puede enviar correos (/api/mail/send)">Solo envío</span>'
-                        : '<span class="badge badge-info" title="Acceso completo (envío, buzones, máscaras y dominios)">Completa</span>'}
+                        ? '<span class="badge badge-neutral" title="Solo puede enviar correos">Solo envío</span>'
+                        : '<span class="badge badge-info" title="Acceso completo">Completa</span>'}
                     </td>
                     <td>
                       ${k.revoked
@@ -3292,8 +3329,7 @@ function renderPortalSection(o, s) {
                           : `<div class="key-actions-inline">
                                ${k.can_reveal
                                  ? (revealed
-                                     ? `<button type="button" class="btn btn-secondary btn-sm" data-hide-key="${k.id}" title="Ocultar clave">${ICONS.eyeOff} Ocultar</button>
-                                        <button type="button" class="btn btn-secondary btn-sm" data-copy-revealed="${k.id}" title="Copiar clave completa">${ICONS.copy} Copiar</button>`
+                                     ? `<button type="button" class="btn btn-secondary btn-sm" data-hide-key="${k.id}" title="Ocultar clave">${ICONS.eyeOff} Ocultar</button>`
                                      : `<button type="button" class="btn btn-secondary btn-sm" data-reveal-key="${k.id}" title="Mostrar clave completa">${ICONS.eye} Ver</button>
                                         <button type="button" class="btn btn-secondary btn-sm" data-copy-key-id="${k.id}" title="Copiar clave completa">${ICONS.copy} Copiar</button>`)
                                  : `<span class="key-legacy-hint" title="Esta clave se creó antes de activar la recuperación cifrada. Crea una nueva clave si la perdiste.">Anterior</span>`}
@@ -4326,24 +4362,334 @@ function renderPortalSection(o, s) {
   return '';
 }
 
+function buildUnifiedInboxItems() {
+  const h = state.hub;
+  const kind = h.inboxKindFilter || 'all';
+  const addr = (h.inboxAddressFilter || '').trim().toLowerCase();
+  const items = [];
+
+  if (kind === 'all' || kind === 'mask') {
+    for (const m of h.messages || []) {
+      const alias = String(m.alias_email || '').toLowerCase();
+      if (addr && alias !== addr) continue;
+      items.push({
+        kind: 'mask',
+        key: `mask:${m.id}`,
+        id: m.id,
+        subject: m.subject || '(Sin asunto)',
+        fromName: m.from_name || '',
+        fromEmail: m.from_email || '',
+        address: m.alias_email || '',
+        date: m.created_at,
+        read: Boolean(m.read),
+        repliesCount: m.replies_count || 0,
+      });
+    }
+  }
+
+  if (kind === 'all' || kind === 'real') {
+    const bags = h.realInboxes || {};
+    for (const [email, msgs] of Object.entries(bags)) {
+      if (addr && email.toLowerCase() !== addr) continue;
+      for (const m of msgs || []) {
+        items.push({
+          kind: 'real',
+          key: `real:${email}:${m.uid}`,
+          email,
+          uid: m.uid,
+          subject: m.subject || '(Sin asunto)',
+          fromName: m.from?.name || '',
+          fromEmail: m.from?.address || '',
+          address: email,
+          date: m.date,
+          read: Boolean(m.seen),
+          repliesCount: 0,
+        });
+      }
+    }
+  }
+
+  return items.sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
+}
+
+function inboxAddressOptions(h) {
+  const kind = h.inboxKindFilter || 'all';
+  const opts = [];
+  if (kind === 'all' || kind === 'mask') {
+    for (const a of h.aliases || []) {
+      opts.push({ value: a.email, label: `Máscara · ${a.email}`, group: 'mask' });
+    }
+  }
+  if (kind === 'all' || kind === 'real') {
+    for (const m of (h.mailboxes || []).filter((x) => x.hasSavedPassword)) {
+      opts.push({ value: m.email, label: `Real · ${m.email}`, group: 'real' });
+    }
+  }
+  return opts;
+}
+
+const EMAIL_FRAME_CSS = `
+  html,body{margin:0;padding:14px 16px;font:14px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#0f172a;background:#fff;word-break:break-word;}
+  img,video{max-width:100%;height:auto;}
+  a{color:#1d4ed8;}
+  blockquote{margin:.7em 0;padding:.15em 0 .15em .85em;border-left:3px solid #cbd5e1;color:#475569;}
+  pre,code{white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;}
+  table{max-width:100% !important;}
+  .dispatch-mask-note,div[style*="border-left"]{max-width:100%;}
+`;
+
+function wrapEmailHtml(html) {
+  const body = String(html || '').trim();
+  if (!body) return '';
+  if (/<html[\s>]/i.test(body) || /<body[\s>]/i.test(body)) {
+    if (/<\/head>/i.test(body)) {
+      return body.replace(/<\/head>/i, `<style data-dispatch-mail>${EMAIL_FRAME_CSS}</style></head>`);
+    }
+    return body;
+  }
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${EMAIL_FRAME_CSS}</style></head><body>${body}</body></html>`;
+}
+
+function renderReplyDock({ formId, submitId, fromLabel, toLabel, hiddenAttrs, open }) {
+  if (!open) {
+    return `
+      <div class="inbox-reply-dock">
+        <button type="button" class="btn btn-primary btn-sm" data-action="toggle-reply">
+          ${ICONS.reply} Responder
+        </button>
+        <span class="inbox-reply-hint">Como <code>${esc(fromLabel)}</code> → <code>${esc(toLabel)}</code></span>
+      </div>
+    `;
+  }
+  return `
+    <div class="inbox-reply-dock is-open">
+      <form id="${formId}" class="reply-composer is-compact" ${hiddenAttrs}>
+        <div class="reply-composer-head">
+          <span>${ICONS.reply} Responder como <code>${esc(fromLabel)}</code></span>
+          <button type="button" class="icon-btn" data-action="toggle-reply" data-tip="Cerrar respuesta">${ICONS.x}</button>
+        </div>
+        <textarea name="text" required placeholder="Escribe tu respuesta…" rows="3"></textarea>
+        <div class="reply-composer-actions">
+          <button id="${submitId}" type="submit" class="btn btn-primary btn-sm">${ICONS.send} Enviar</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-action="toggle-reply">Cancelar</button>
+        </div>
+      </form>
+    </div>
+  `;
+}
+
+function renderInboxView(o, s) {
+  const h = state.hub;
+  const mode = activeProvider();
+  const imap = h.imap || {};
+  const items = buildUnifiedInboxItems();
+  const addressOpts = inboxAddressOptions(h);
+  const unread = items.filter((m) => !m.read).length;
+  const selectedKey = h.selectedUnifiedKey;
+  const selMask = h.selectedMsg;
+  const selReal = h.realSelectedMsg;
+  const isMaskSelected = selectedKey?.startsWith('mask:') && selMask;
+  const isRealSelected = selectedKey?.startsWith('real:') && selReal;
+  const selectedItem = items.find((m) => m.key === selectedKey) || null;
+
+  if (mode === 'cpanel' && !o.cpanel?.connected) {
+    return `
+      <div class="card">
+        <div class="card-body">
+          <div class="callout amber">
+            <div class="callout-ico">${ICONS.key}</div>
+            <div class="callout-body">
+              <h3>Conecta tu token de cPanel primero</h3>
+              <p>Para leer bandejas de buzones cPanel, agrega tu API Token.</p>
+              <div class="actions mt-2">
+                <button type="button" class="btn btn-primary btn-sm" data-tab="cpanel">${ICONS.plug} Ir a conectar cPanel</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (h.loading && !h.loaded) {
+    return renderSkeletonInbox();
+  }
+
+  const kindFilter = h.inboxKindFilter || 'all';
+  const addrFilter = h.inboxAddressFilter || '';
+
+  return `
+    <div class="card inbox-card">
+      <div class="card-header">
+        <div>
+          <h2>Revisar correos${unread ? ` · ${unread} sin leer` : ''}</h2>
+          <p>Bandeja unificada: máscaras y correos reales juntos. Filtra por tipo o dirección.</p>
+        </div>
+        <div class="inbox-toolbar">
+          <div class="inbox-kind-tabs" role="tablist" aria-label="Filtrar por tipo">
+            <button type="button" class="inbox-kind-tab ${kindFilter === 'all' ? 'active' : ''}" data-inbox-kind="all">Todos</button>
+            <button type="button" class="inbox-kind-tab ${kindFilter === 'mask' ? 'active' : ''}" data-inbox-kind="mask">${ICONS.shield} Máscaras</button>
+            <button type="button" class="inbox-kind-tab ${kindFilter === 'real' ? 'active' : ''}" data-inbox-kind="real">${ICONS.mail} Reales</button>
+          </div>
+          <select id="hub-inbox-address" aria-label="Filtrar por dirección">
+            <option value="">${kindFilter === 'mask' ? 'Todas las máscaras' : kindFilter === 'real' ? 'Todos los reales' : 'Todas las direcciones'}</option>
+            ${addressOpts.map((opt) => `<option value="${esc(opt.value)}" ${addrFilter === opt.value ? 'selected' : ''}>${esc(opt.label)}</option>`).join('')}
+          </select>
+          <button type="button" class="btn btn-primary btn-sm" data-action="hub-refresh-inbox">${ICONS.refresh} Actualizar</button>
+        </div>
+      </div>
+
+      ${imap.lastError ? `
+        <div style="padding:.85rem 1.25rem;border-bottom:1px solid var(--line)">
+          <div class="callout amber">
+            <div class="callout-ico">${ICONS.alert}</div>
+            <div class="callout-body">
+              <h3>Aviso de sincronización IMAP</h3>
+              <p>${esc(imap.lastError)}</p>
+            </div>
+          </div>
+        </div>
+      ` : ''}
+
+      ${h.realInboxLoading ? renderSkeletonInbox() : items.length ? `
+        <div class="inbox-split">
+          <div class="inbox-list">
+            <div class="inbox-list-head">Mensajes (${items.length})</div>
+            ${items.map((m) => `
+              <div class="inbox-row-wrap ${selectedKey === m.key ? 'active' : ''} is-${m.kind}">
+                <button type="button" class="inbox-row ${selectedKey === m.key ? 'active' : ''}" data-hub-open-unified="${esc(m.key)}">
+                  <div class="inbox-row-top">
+                    <span class="inbox-row-sender">
+                      ${!m.read ? '<span class="unread-dot"></span>' : ''}
+                      ${esc(m.fromName || m.fromEmail || 'Desconocido')}
+                    </span>
+                    <span class="inbox-row-time">${esc(formatDate(m.date))}</span>
+                  </div>
+                  <div class="inbox-row-subject">${esc(m.subject)}</div>
+                  <div class="inbox-row-meta">
+                    <span class="inbox-kind-chip ${m.kind === 'mask' ? 'is-mask' : 'is-real'}">
+                      ${m.kind === 'mask' ? `${ICONS.shield} Máscara` : `${ICONS.mail} Real`}
+                    </span>
+                    <span class="alias-chip" title="Recibido en ${esc(m.address)}">${esc(m.address)}</span>
+                    ${m.repliesCount ? `<span class="badge badge-ok">${m.repliesCount} resp.</span>` : ''}
+                  </div>
+                </button>
+                <button type="button" class="inbox-row-del" data-hub-del-unified="${esc(m.key)}" data-tip="Borrar este correo">${ICONS.trash}</button>
+              </div>
+            `).join('')}
+          </div>
+
+          <div class="inbox-reader ${isMaskSelected || isRealSelected ? 'is-reading' : ''}">
+            ${isMaskSelected ? `
+              <div class="inbox-reader-head">
+                <div class="inbox-reader-title-row">
+                  <div class="inbox-reader-title-main">
+                    <span class="inbox-kind-chip is-mask">${ICONS.shield} Máscara</span>
+                    <h3>${esc(selMask.subject)}</h3>
+                  </div>
+                  <button type="button" class="btn btn-danger btn-sm" data-hub-del-unified="mask:${selMask.id}">${ICONS.trash} Borrar</button>
+                </div>
+                <div class="inbox-meta-compact">
+                  <div class="inbox-meta-line"><span>De</span> ${esc(selMask.from_name || selMask.from_email || '—')}${selMask.from_name && selMask.from_email ? ` · <code>${esc(selMask.from_email)}</code>` : ''}</div>
+                  <div class="inbox-meta-line"><span>En</span> <code>${esc(selMask.alias_email)}</code> · ${esc(formatDate(selMask.created_at))}</div>
+                  ${selMask.forwarded_to ? `<div class="inbox-meta-line"><span>Reenvío</span> <code>${esc(selMask.forwarded_to)}</code></div>` : ''}
+                </div>
+                ${selMask.attachments?.length ? `
+                  <div class="actions mt-1">
+                    ${selMask.attachments.map((att) => `<span class="badge badge-neutral">${esc(att.filename)} (${Math.max(1, Math.round((att.size || 0) / 1024))} KB)</span>`).join('')}
+                  </div>
+                ` : ''}
+              </div>
+              <div class="inbox-body-scroll">
+                ${selMask.html
+                  ? `<iframe class="inbox-body-frame" sandbox="" srcdoc="${esc(wrapEmailHtml(selMask.html))}" title="Contenido del correo"></iframe>`
+                  : `<pre class="inbox-body-text">${esc(selMask.text || '(Sin contenido de texto)')}</pre>`}
+                ${selMask.replies?.length ? `
+                  <div class="reply-thread">
+                    ${selMask.replies.map((r) => `
+                      <div class="reply-bubble">
+                        <div class="reply-bubble-head">
+                          <span>Respondido como ${esc(r.from_email)} → ${esc(r.to_email)}</span>
+                          <span>${esc(formatDate(r.created_at))}</span>
+                        </div>
+                        <p>${esc(r.text)}</p>
+                      </div>
+                    `).join('')}
+                  </div>
+                ` : ''}
+              </div>
+              ${renderReplyDock({
+                formId: 'hub-reply-form',
+                submitId: 'hub-reply-submit',
+                fromLabel: selMask.alias_email,
+                toLabel: selMask.from_email,
+                hiddenAttrs: `data-msg-id="${selMask.id}"`,
+                open: Boolean(h.replyComposerOpen),
+              })}
+            ` : isRealSelected && selectedItem ? `
+              <div class="inbox-reader-head">
+                <div class="inbox-reader-title-row">
+                  <div class="inbox-reader-title-main">
+                    <span class="inbox-kind-chip is-real">${ICONS.mail} Correo real</span>
+                    <h3>${esc(selReal.subject)}</h3>
+                  </div>
+                  <button type="button" class="btn btn-danger btn-sm" data-hub-del-unified="${esc(selectedKey)}">${ICONS.trash} Borrar</button>
+                </div>
+                <div class="inbox-meta-compact">
+                  <div class="inbox-meta-line"><span>De</span> ${esc(selReal.from?.name || selReal.from?.address || '—')}${selReal.from?.name && selReal.from?.address ? ` · <code>${esc(selReal.from.address)}</code>` : ''}</div>
+                  <div class="inbox-meta-line"><span>Para</span> <code>${esc((selReal.to || []).map((t) => t.address).join(', ') || selectedItem.email)}</code> · ${esc(formatDate(selReal.date))}</div>
+                  ${selReal.cc?.length ? `<div class="inbox-meta-line"><span>CC</span> <code>${esc(selReal.cc.map((c) => c.address).join(', '))}</code></div>` : ''}
+                </div>
+                ${selReal.attachments?.length ? `
+                  <div class="actions mt-1">
+                    ${selReal.attachments.map((att) => `<span class="badge badge-neutral">${esc(att.filename)} (${Math.max(1, Math.round((att.size || 0) / 1024))} KB)</span>`).join('')}
+                  </div>
+                ` : ''}
+              </div>
+              <div class="inbox-body-scroll">
+                ${selReal.html
+                  ? `<iframe class="inbox-body-frame" sandbox="" srcdoc="${esc(wrapEmailHtml(selReal.html))}" title="Contenido del correo"></iframe>`
+                  : `<pre class="inbox-body-text">${esc(selReal.text || '(Sin contenido de texto)')}</pre>`}
+              </div>
+              ${renderReplyDock({
+                formId: 'hub-real-reply-form',
+                submitId: 'hub-real-reply-submit',
+                fromLabel: selectedItem.email,
+                toLabel: selReal.replyTo?.[0]?.address || selReal.from?.address || '',
+                hiddenAttrs: `data-uid="${selReal.uid}" data-email="${esc(selectedItem.email)}"`,
+                open: Boolean(h.replyComposerOpen),
+              })}
+            ` : `
+              <div class="empty-state">
+                <div class="empty-state-ico">${ICONS.mail}</div>
+                <h3>Selecciona un correo</h3>
+                <p>Los mensajes de <strong>máscaras</strong> y <strong>correos reales</strong> se distinguen por el chip de color. Haz clic a la izquierda para leer o responder.</p>
+              </div>
+            `}
+          </div>
+        </div>
+      ` : `
+        <div class="empty-state">
+          <div class="empty-state-ico">${ICONS.inbox}</div>
+          <h3>Bandeja vacía</h3>
+          <p>No hay mensajes con este filtro. Crea máscaras o correos reales en <strong>Lista de correos</strong>, o pulsa Actualizar.</p>
+          <button type="button" class="btn btn-soft btn-sm mt-1" data-tab="mailboxes">${ICONS.mail} Ir a Lista de correos</button>
+        </div>
+      `}
+    </div>
+  `;
+}
+
 function renderMailboxesHub(o, s) {
   const h = state.hub;
+  if (h.subTab === 'inbox') h.subTab = 'accounts';
   const mode = activeProvider();
   const domains = h.domains.length ? h.domains : (s.domain ? [s.domain] : []);
   const defaultDomain = domains[0] || s.domain || 'tudominio.com';
   const defaultForward = o.admin?.email || '';
-  const unreadCount = (h.messages || []).filter((m) => !m.read).length;
 
   const subNav = `
-    <div class="mail-type-guide">
-      <button type="button" class="mail-type-card ${h.subTab === 'inbox' ? 'active' : ''}" data-hub-tab="inbox">
-        <div class="mail-type-ico">${ICONS.inbox}</div>
-        <div>
-          <strong>Revisar correos</strong>
-          <span>Lee, responde y borra mensajes recibidos</span>
-        </div>
-        <em>${unreadCount || h.messages.length || (h.realInboxMessages || []).length}</em>
-      </button>
+    <div class="mail-type-guide mail-type-guide-3">
       <button type="button" class="mail-type-card ${h.subTab === 'accounts' ? 'active' : ''}" data-hub-tab="accounts">
         <div class="mail-type-ico">${ICONS.mail}</div>
         <div>
@@ -4556,242 +4902,6 @@ function renderMailboxesHub(o, s) {
     `;
   }
 
-  /* --- SUBTAB 2: INBOX & MASKED / REAL MAILBOX REPLY --- */
-  if (h.subTab === 'inbox') {
-    const imap = h.imap || {};
-    const readableMailboxes = (h.mailboxes || []).filter((m) => m.hasSavedPassword);
-    const isRealMb = Boolean(h.inboxSource && h.inboxSource !== 'collector');
-
-    if (isRealMb) {
-      const mbMsgs = h.realInboxMessages || [];
-      const rSel = h.realSelectedMsg;
-      body = `
-        <div class="card inbox-card">
-          <div class="card-header">
-            <div>
-              <h2>Revisar correos</h2>
-              <p>Bandeja de <code>${esc(h.inboxSource)}</code> · elige un mensaje a la izquierda para leerlo, responderlo o borrarlo.</p>
-            </div>
-            <div class="inbox-toolbar">
-              <label class="inbox-source-label">
-                <span>Ver bandeja de</span>
-                <select id="hub-inbox-source">
-                  <option value="collector">Máscaras (bandeja unificada)</option>
-                  ${readableMailboxes.map((m) => `<option value="${esc(m.email)}" ${h.inboxSource === m.email ? 'selected' : ''}>${esc(m.email)}</option>`).join('')}
-                </select>
-              </label>
-              <button type="button" class="btn btn-primary btn-sm" data-action="hub-reload-real-inbox">${ICONS.refresh} Actualizar</button>
-            </div>
-          </div>
-
-          ${h.realInboxLoading ? renderSkeletonInbox() : mbMsgs.length ? `
-            <div class="inbox-split">
-              <div class="inbox-list">
-                <div class="inbox-list-head">Mensajes (${mbMsgs.length})</div>
-                ${mbMsgs.map((m) => `
-                  <div class="inbox-row-wrap ${h.realSelectedUid === m.uid ? 'active' : ''}">
-                    <button type="button" class="inbox-row ${h.realSelectedUid === m.uid ? 'active' : ''}" data-hub-open-real-msg="${m.uid}">
-                      <div class="inbox-row-top">
-                        <span class="inbox-row-sender">
-                          ${!m.seen ? '<span class="unread-dot"></span>' : ''}
-                          ${esc(m.from?.name || m.from?.address || 'Desconocido')}
-                        </span>
-                        <span class="inbox-row-time">${esc(formatDate(m.date))}</span>
-                      </div>
-                      <div class="inbox-row-subject">${esc(m.subject)}</div>
-                    </button>
-                    <button type="button" class="inbox-row-del" data-hub-del-real-msg="${m.uid}" data-email="${esc(h.inboxSource)}" title="Borrar este correo">${ICONS.trash}</button>
-                  </div>
-                `).join('')}
-              </div>
-              <div class="inbox-reader">
-                ${rSel ? `
-                  <div class="inbox-reader-head">
-                    <div class="inbox-reader-title-row">
-                      <h3>${esc(rSel.subject)}</h3>
-                      <button type="button" class="btn btn-danger btn-sm" data-hub-del-real-msg="${rSel.uid}" data-email="${esc(h.inboxSource)}">${ICONS.trash} Borrar</button>
-                    </div>
-                    <div class="inbox-meta-grid">
-                      <div><span>De:</span><code>${esc(rSel.from?.name ? `${rSel.from.name} <${rSel.from.address}>` : (rSel.from?.address || '—'))}</code></div>
-                      <div><span>Para:</span><code>${esc((rSel.to || []).map((t) => t.address).join(', ') || h.inboxSource)}</code></div>
-                      ${rSel.cc?.length ? `<div><span>CC:</span><code>${esc(rSel.cc.map((c) => c.address).join(', '))}</code></div>` : ''}
-                      <div><span>Fecha:</span>${esc(formatDate(rSel.date))}</div>
-                    </div>
-                    ${rSel.attachments?.length ? `
-                      <div class="actions mt-1">
-                        ${rSel.attachments.map((att) => `<span class="badge badge-neutral">${esc(att.filename)} (${Math.max(1, Math.round((att.size || 0) / 1024))} KB)</span>`).join('')}
-                      </div>
-                    ` : ''}
-                  </div>
-
-                  ${rSel.html
-                    ? `<iframe class="inbox-body-frame" sandbox="" srcdoc="${esc(rSel.html)}" title="Contenido del correo"></iframe>`
-                    : `<pre class="inbox-body-text">${esc(rSel.text || '(Sin contenido de texto)')}</pre>`}
-
-                  <form id="hub-real-reply-form" class="reply-composer" data-uid="${rSel.uid}" data-email="${esc(h.inboxSource)}">
-                    <div class="reply-composer-head">
-                      ${ICONS.reply}
-                      <span>Responder desde <code>${esc(h.inboxSource)}</code> hacia <code>${esc(rSel.replyTo?.[0]?.address || rSel.from?.address || '')}</code></span>
-                    </div>
-                    <textarea name="text" required placeholder="Escribe tu respuesta aquí…"></textarea>
-                    <div class="actions mt-2">
-                      <button id="hub-real-reply-submit" type="submit" class="btn btn-primary btn-sm">${ICONS.send} Enviar respuesta</button>
-                    </div>
-                  </form>
-                ` : `
-                  <div class="empty-state">
-                    <div class="empty-state-ico">${ICONS.mail}</div>
-                    <h3>Selecciona un correo</h3>
-                    <p>Haz clic a la izquierda para leerlo, responderlo o borrarlo.</p>
-                  </div>
-                `}
-              </div>
-            </div>
-          ` : `
-            <div class="empty-state">
-              <div class="empty-state-ico">${ICONS.inbox}</div>
-              <h3>No hay correos en esta bandeja</h3>
-              <p><code>${esc(h.inboxSource)}</code> todavía no tiene mensajes, o pulsa Actualizar.</p>
-            </div>
-          `}
-        </div>
-      `;
-    } else {
-      const filteredMsgs = h.inboxFilterAlias
-        ? h.messages.filter((m) => m.alias_email === h.inboxFilterAlias)
-        : h.messages;
-      const sel = h.selectedMsg;
-
-      body = `
-        <div class="card inbox-card">
-          <div class="card-header">
-            <div>
-              <h2>Revisar correos</h2>
-              <p>Bandeja de máscaras · lee, responde como la máscara o borra mensajes.</p>
-            </div>
-            <div class="inbox-toolbar">
-              ${readableMailboxes.length ? `
-                <label class="inbox-source-label">
-                  <span>Ver bandeja de</span>
-                  <select id="hub-inbox-source">
-                    <option value="collector" selected>Máscaras (bandeja unificada)</option>
-                    ${readableMailboxes.map((m) => `<option value="${esc(m.email)}">${esc(m.email)}</option>`).join('')}
-                  </select>
-                </label>
-              ` : ''}
-              <select id="hub-inbox-filter">
-                <option value="">Todas las máscaras</option>
-                ${h.aliases.map((a) => `<option value="${esc(a.email)}" ${h.inboxFilterAlias === a.email ? 'selected' : ''}>${esc(a.email)}</option>`).join('')}
-              </select>
-              <button type="button" class="btn btn-primary btn-sm" data-action="hub-sync-imap">${ICONS.refresh} Actualizar</button>
-            </div>
-          </div>
-
-        ${imap.lastError ? `
-          <div style="padding:.85rem 1.25rem;border-bottom:1px solid var(--line)">
-            <div class="callout amber">
-              <div class="callout-ico">${ICONS.alert}</div>
-              <div class="callout-body">
-                <h3>Aviso de sincronización IMAP</h3>
-                <p>${esc(imap.lastError)}</p>
-              </div>
-            </div>
-          </div>
-        ` : ''}
-
-        ${filteredMsgs.length ? `
-          <div class="inbox-split">
-            <div class="inbox-list">
-              <div class="inbox-list-head">Mensajes (${filteredMsgs.length})</div>
-              ${filteredMsgs.map((m) => `
-                <div class="inbox-row-wrap ${h.selectedMsgId === m.id ? 'active' : ''}">
-                  <button type="button" class="inbox-row ${h.selectedMsgId === m.id ? 'active' : ''}" data-hub-open-msg="${m.id}">
-                    <div class="inbox-row-top">
-                      <span class="inbox-row-sender">
-                        ${!m.read ? '<span class="unread-dot"></span>' : ''}
-                        ${esc(m.from_name || m.from_email || 'Desconocido')}
-                      </span>
-                      <span class="inbox-row-time">${esc(formatDate(m.created_at))}</span>
-                    </div>
-                    <div class="inbox-row-subject">${esc(m.subject)}</div>
-                    <div class="inbox-row-meta">
-                      <span class="alias-chip" title="Recibido en ${esc(m.alias_email)}">${esc(m.alias_email)}</span>
-                      ${m.replies_count ? `<span class="badge badge-ok">${m.replies_count} resp.</span>` : ''}
-                    </div>
-                  </button>
-                  <button type="button" class="inbox-row-del" data-hub-del-msg="${m.id}" title="Borrar este correo">${ICONS.trash}</button>
-                </div>
-              `).join('')}
-            </div>
-
-            <div class="inbox-reader">
-              ${sel ? `
-                <div class="inbox-reader-head">
-                  <div class="inbox-reader-title-row">
-                    <h3>${esc(sel.subject)}</h3>
-                    <button type="button" class="btn btn-danger btn-sm" data-hub-del-msg="${sel.id}">${ICONS.trash} Borrar</button>
-                  </div>
-                  <div class="inbox-meta-grid">
-                    <div><span>De (original):</span><code>${esc(sel.from_name ? `${sel.from_name} <${sel.from_email}>` : sel.from_email)}</code></div>
-                    <div><span>Recibido en:</span><code>${esc(sel.alias_email)}</code></div>
-                    ${sel.forwarded_to ? `<div><span>Reenviado a:</span><code>${esc(sel.forwarded_to)}</code></div>` : ''}
-                    <div><span>Fecha:</span>${esc(formatDate(sel.created_at))}</div>
-                  </div>
-                  ${sel.attachments?.length ? `
-                    <div class="actions mt-1">
-                      ${sel.attachments.map((att) => `<span class="badge badge-neutral">${esc(att.filename)} (${Math.max(1, Math.round((att.size || 0) / 1024))} KB)</span>`).join('')}
-                    </div>
-                  ` : ''}
-                </div>
-
-                ${sel.html
-                  ? `<iframe class="inbox-body-frame" sandbox="" srcdoc="${esc(sel.html)}" title="Contenido del correo"></iframe>`
-                  : `<pre class="inbox-body-text">${esc(sel.text || '(Sin contenido de texto)')}</pre>`}
-
-                ${sel.replies?.length ? `
-                  <div class="reply-thread">
-                    ${sel.replies.map((r) => `
-                      <div class="reply-bubble">
-                        <div class="reply-bubble-head">
-                          <span>Respondido como ${esc(r.from_email)} → ${esc(r.to_email)} (${esc(r.via || 'panel')})</span>
-                          <span>${esc(formatDate(r.created_at))}</span>
-                        </div>
-                        <p>${esc(r.text)}</p>
-                      </div>
-                    `).join('')}
-                  </div>
-                ` : ''}
-
-                <form id="hub-reply-form" class="reply-composer" data-msg-id="${sel.id}">
-                  <div class="reply-composer-head">
-                    ${ICONS.reply}
-                    <span>Responder saliendo como <code>${esc(sel.alias_email)}</code> hacia <code>${esc(sel.from_email)}</code></span>
-                  </div>
-                  <textarea name="text" required placeholder="Escribe tu respuesta aquí… El destinatario verá que responde ${esc(sel.alias_email)} y nunca verá tu correo reenviado."></textarea>
-                  <div class="actions mt-2">
-                    <button id="hub-reply-submit" type="submit" class="btn btn-primary btn-sm">${ICONS.send} Enviar respuesta como ${esc(sel.alias_email)}</button>
-                  </div>
-                </form>
-              ` : `
-                <div class="empty-state">
-                  <div class="empty-state-ico">${ICONS.mail}</div>
-                  <h3>Selecciona un correo</h3>
-                  <p>Haz clic en cualquier mensaje de la izquierda para ver los datos originales completos y responder desde la máscara receptora.</p>
-                </div>
-              `}
-            </div>
-          </div>
-        ` : `
-          <div class="empty-state">
-            <div class="empty-state-ico">${ICONS.inbox}</div>
-            <h3>Bandeja vacía</h3>
-            <p>Cuando llegue un correo a tus máscaras o al buzón colector, aparecerá aquí automáticamente (o pulsa <strong>Sincronizar ahora</strong>).</p>
-          </div>
-        `}
-      </div>
-    `;
-    }
-  }
 
   /* --- SUBTAB 3: REAL MAILBOXES --- */
   if (h.subTab === 'accounts') {
@@ -4946,7 +5056,7 @@ function renderMailboxesHub(o, s) {
                         </div>
                       </div>
                       <div class="mb-card-fwd ${fwdOn ? 'is-on' : ''}">
-                        <label class="switch switch-sm" title="${fwdOn ? 'Apagar reenvío' : (m.forwardTo ? 'Encender reenvío' : 'Configura un destino con Reenviar')}">
+                        <label class="switch switch-sm" data-tip="${fwdOn ? 'Apagar reenvío' : (m.forwardTo ? 'Encender reenvío' : 'Configura un destino con Reenviar')}">
                           <input type="checkbox" data-mb-toggle-fwd="${esc(m.email)}" data-has-dest="${m.forwardTo ? '1' : '0'}" ${m.forwardActive ? 'checked' : ''} />
                           <span class="switch-track"></span>
                         </label>
@@ -4955,22 +5065,38 @@ function renderMailboxesHub(o, s) {
                           <span class="mb-card-fwd-dest">${m.forwardTo ? `→ ${esc(m.forwardTo)}` : 'Sin destino configurado'}</span>
                         </div>
                       </div>
+                      <div class="mb-opt-list">
+                        <button type="button" class="mb-opt ${m.forwardReverseAlias !== false ? 'on' : 'off'}" data-mb-toggle-opt="reverseAlias" data-email="${esc(m.email)}" data-next="${m.forwardReverseAlias !== false ? '0' : '1'}" data-tip="Si está activo, al responder un reenvío el correo sale como este buzón">
+                          <span class="mb-opt-dot"></span>
+                          <span class="mb-opt-text">
+                            <strong>Responder como buzón</strong>
+                            <small>${m.forwardReverseAlias !== false ? 'Activado' : 'Apagado'}</small>
+                          </span>
+                        </button>
+                        <button type="button" class="mb-opt ${m.forwardTagSubject !== false ? 'on' : 'off'}" data-mb-toggle-opt="tagSubject" data-email="${esc(m.email)}" data-next="${m.forwardTagSubject !== false ? '0' : '1'}" data-tip="Si está activo, el asunto del reenvío incluye [buzon@dominio]">
+                          <span class="mb-opt-dot"></span>
+                          <span class="mb-opt-text">
+                            <strong>Marcar asunto</strong>
+                            <small>${m.forwardTagSubject !== false ? 'Activado' : 'Apagado'}</small>
+                          </span>
+                        </button>
+                      </div>
                     </div>
                     <div class="mb-actions" role="group" aria-label="Acciones de ${esc(m.email)}">
                       ${m.hasSavedPassword
-                        ? `<button type="button" class="mb-action" data-open-mb-inbox="${esc(m.email)}" title="Abrir bandeja">
+                        ? `<button type="button" class="mb-action" data-open-mb-inbox="${esc(m.email)}" data-tip="Abrir bandeja">
                             ${ICONS.inbox}<span>Leer</span>
                           </button>`
-                        : `<button type="button" class="mb-action is-disabled" disabled title="Guarda una clave primero">
+                        : `<button type="button" class="mb-action is-disabled" disabled data-tip="Guarda una clave primero">
                             ${ICONS.inbox}<span>Leer</span>
                           </button>`}
-                      <button type="button" class="mb-action is-primary" data-hub-row="mb-fwd" data-email="${esc(m.email)}" title="Configurar reenvío">
+                      <button type="button" class="mb-action is-primary" data-hub-row="mb-fwd" data-email="${esc(m.email)}" data-tip="Configurar reenvío">
                         ${ICONS.mail}<span>Reenviar</span>
                       </button>
-                      <button type="button" class="mb-action" data-hub-row="mb-pw" data-email="${esc(m.email)}" title="Cambiar contraseña">
+                      <button type="button" class="mb-action" data-hub-row="mb-pw" data-email="${esc(m.email)}" data-tip="Cambiar contraseña">
                         ${ICONS.key}<span>Clave</span>
                       </button>
-                      <button type="button" class="mb-action is-danger" data-hub-row="mb-del" data-email="${esc(m.email)}" title="Eliminar buzón">
+                      <button type="button" class="mb-action is-danger" data-hub-row="mb-del" data-email="${esc(m.email)}" data-tip="Eliminar buzón">
                         ${ICONS.trash}<span>Borrar</span>
                       </button>
                     </div>
@@ -5232,6 +5358,11 @@ function renderDashboard() {
     let badge = '';
     if (item.id === 'keys') {
       badge = `<span class="nav-item-badge">${activeKeysCount}</span>`;
+    } else if (item.id === 'inbox' && state.hub.loaded) {
+      const unreadMasks = (state.hub.messages || []).filter((m) => !m.read).length;
+      const unreadReals = Object.values(state.hub.realInboxes || {}).reduce((n, msgs) => n + (msgs || []).filter((m) => !m.seen).length, 0);
+      const unread = unreadMasks + unreadReals;
+      if (unread > 0) badge = `<span class="nav-item-badge">${unread}</span>`;
     } else if (item.id === 'mailboxes' && state.hub.loaded) {
       const total = state.hub.aliases.length + state.hub.mailboxes.length;
       if (total > 0) badge = `<span class="nav-item-badge">${total}</span>`;
@@ -5460,6 +5591,12 @@ function bindDashboard() {
         renderDashboard();
         await loadLogs();
         renderDashboard();
+        return;
+      }
+      if (nextTab === 'inbox') {
+        if (!state.hub.loaded) state.hub.loading = true;
+        renderDashboard();
+        await loadMailboxesHub({ withUnifiedInbox: true });
         return;
       }
       if (nextTab === 'mailboxes') {
@@ -6675,19 +6812,136 @@ function bindDomainsManager() {
 }
 
 function bindMailboxesHub() {
-  if (state.dashTab !== 'mailboxes') return;
+  if (state.dashTab !== 'mailboxes' && state.dashTab !== 'inbox') return;
 
-  // Sub-tabs
+  // Sub-tabs (Lista de correos)
   app.querySelectorAll('[data-hub-tab]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      state.hub.subTab = btn.dataset.hubTab;
+    btn.addEventListener('click', () => {
+      state.hub.subTab = btn.dataset.hubTab === 'inbox' ? 'accounts' : btn.dataset.hubTab;
       state.hub.rowAction = null;
-      if (state.hub.subTab === 'inbox') {
-        renderDashboard();
-        await loadInboxMessages();
-        return;
-      }
       renderDashboard();
+    });
+  });
+
+  // Unified inbox filters
+  app.querySelectorAll('[data-inbox-kind]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.inboxKind || 'all';
+      state.hub.inboxKindFilter = next;
+      const addr = state.hub.inboxAddressFilter || '';
+      const opts = inboxAddressOptions(state.hub);
+      if (addr && !opts.some((o) => o.value === addr)) {
+        state.hub.inboxAddressFilter = '';
+      }
+      state.hub.inboxFilterAlias = next === 'mask' ? state.hub.inboxAddressFilter : '';
+      renderDashboard();
+    });
+  });
+
+  document.getElementById('hub-inbox-address')?.addEventListener('change', (e) => {
+    state.hub.inboxAddressFilter = e.target.value || '';
+    state.hub.inboxFilterAlias = state.hub.inboxKindFilter === 'mask' ? state.hub.inboxAddressFilter : '';
+    renderDashboard();
+  });
+
+  app.querySelector('[data-action="hub-refresh-inbox"]')?.addEventListener('click', async (e) => {
+    setBtnLoading(e.currentTarget, true, 'Actualizando…');
+    try {
+      const res = await api('/api/mailboxes/sync', { method: 'POST', body: '{}' });
+      state.hub.imap = res.imap;
+      await refreshUnifiedInbox();
+      toast(res.processed ? `${res.processed} correo(s) nuevo(s) procesado(s)` : 'Bandeja actualizada');
+    } catch (err) {
+      toast(err.message, 'error');
+      await refreshUnifiedInbox();
+    }
+  });
+
+  const parseUnifiedKey = (key) => {
+    const mask = String(key || '').match(/^mask:(\d+)$/);
+    if (mask) return { kind: 'mask', id: Number(mask[1]) };
+    const real = String(key || '').match(/^real:(.+):(\d+)$/);
+    if (real) return { kind: 'real', email: real[1], uid: Number(real[2]) };
+    return null;
+  };
+
+  app.querySelectorAll('[data-action="toggle-reply"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.hub.replyComposerOpen = !state.hub.replyComposerOpen;
+      renderDashboard();
+      if (state.hub.replyComposerOpen) {
+        requestAnimationFrame(() => {
+          document.querySelector('.reply-composer textarea')?.focus();
+        });
+      }
+    });
+  });
+
+  app.querySelectorAll('[data-hub-open-unified]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const key = btn.dataset.hubOpenUnified || '';
+      const parsed = parseUnifiedKey(key);
+      if (!parsed) return;
+      state.hub.selectedUnifiedKey = key;
+      state.hub.replyComposerOpen = false;
+      try {
+        if (parsed.kind === 'mask') {
+          state.hub.selectedMsgId = parsed.id;
+          state.hub.realSelectedUid = null;
+          state.hub.realSelectedMsg = null;
+          const data = await api(`/api/mailboxes/messages/${parsed.id}`);
+          state.hub.selectedMsg = data.message;
+          const item = state.hub.messages.find((m) => m.id === parsed.id);
+          if (item) item.read = true;
+        } else {
+          state.hub.selectedMsgId = null;
+          state.hub.selectedMsg = null;
+          state.hub.realSelectedUid = parsed.uid;
+          state.hub.inboxSource = parsed.email;
+          const data = await api(`/api/mailboxes/${encodeURIComponent(parsed.email)}/messages/${parsed.uid}`);
+          state.hub.realSelectedMsg = data.message;
+          const row = (state.hub.realInboxes[parsed.email] || []).find((m) => m.uid === parsed.uid);
+          if (row) row.seen = true;
+        }
+        renderDashboard();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+  });
+
+  app.querySelectorAll('[data-hub-del-unified]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const key = btn.dataset.hubDelUnified || '';
+      const parsed = parseUnifiedKey(key);
+      if (!parsed) return;
+      if (!window.confirm('¿Borrar este correo de la bandeja?')) return;
+      try {
+        if (parsed.kind === 'mask') {
+          await api(`/api/mailboxes/messages/${parsed.id}`, { method: 'DELETE' });
+          if (state.hub.selectedUnifiedKey === key) {
+            state.hub.selectedUnifiedKey = null;
+            state.hub.selectedMsgId = null;
+            state.hub.selectedMsg = null;
+          }
+          toast('Correo borrado');
+          await loadInboxMessages();
+        } else {
+          await api(`/api/mailboxes/${encodeURIComponent(parsed.email)}/messages/${parsed.uid}`, { method: 'DELETE' });
+          if (state.hub.selectedUnifiedKey === key) {
+            state.hub.selectedUnifiedKey = null;
+            state.hub.realSelectedUid = null;
+            state.hub.realSelectedMsg = null;
+          }
+          state.hub.realInboxes[parsed.email] = (state.hub.realInboxes[parsed.email] || []).filter((m) => m.uid !== parsed.uid);
+          toast('Correo borrado');
+          renderDashboard();
+        }
+      } catch (err) {
+        toast(err.message, 'error');
+      }
     });
   });
 
@@ -6804,11 +7058,18 @@ function bindMailboxesHub() {
   app.querySelectorAll('[data-open-mb-inbox]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const em = btn.dataset.openMbInbox;
-      state.hub.subTab = 'inbox';
+      state.dashTab = 'inbox';
+      state.hub.inboxKindFilter = 'real';
+      state.hub.inboxAddressFilter = em;
       state.hub.inboxSource = em;
+      state.hub.selectedUnifiedKey = null;
       state.hub.realSelectedUid = null;
       state.hub.realSelectedMsg = null;
-      await loadRealMailboxInbox(em);
+      state.hub.selectedMsgId = null;
+      state.hub.selectedMsg = null;
+      if (!state.hub.loaded) state.hub.loading = true;
+      renderDashboard();
+      await loadMailboxesHub({ withUnifiedInbox: true });
     });
   });
 
@@ -6842,9 +7103,9 @@ function bindMailboxesHub() {
         method: 'POST',
         body: JSON.stringify({ text }),
       });
-      e.target.reset();
-      setBtnLoading(btn, false);
+      state.hub.replyComposerOpen = false;
       toast(`Respuesta enviada desde ${em} a ${res.to}`);
+      renderDashboard();
     } catch (err) {
       setBtnLoading(btn, false);
       toast(err.message, 'error');
@@ -6947,6 +7208,7 @@ function bindMailboxesHub() {
         body: JSON.stringify({ text }),
       });
       state.hub.selectedMsg = res.message;
+      state.hub.replyComposerOpen = false;
       toast(`Respuesta enviada como ${res.message.alias_email}`);
       await loadInboxMessages();
     } catch (err) {
@@ -7611,7 +7873,7 @@ function renderDirectSmtpPanel(email, cm, { standalone = false } = {}) {
   `;
 }
 
-async function loadMailboxesHub() {
+async function loadMailboxesHub({ withUnifiedInbox = false } = {}) {
   state.hub.loading = true;
   try {
     const activeDom = state.overview?.settings?.domain || '';
@@ -7628,10 +7890,54 @@ async function loadMailboxesHub() {
     state.hub.mxCheck = hubData.mxCheck || null;
     state.hub.messages = msgData.messages || [];
     state.hub.loaded = true;
+    if (withUnifiedInbox || state.dashTab === 'inbox') {
+      await fetchAllRealInboxes();
+    }
   } catch (err) {
     toast(err.message, 'error');
   } finally {
     state.hub.loading = false;
+    renderDashboard();
+  }
+}
+
+async function fetchAllRealInboxes() {
+  const readable = (state.hub.mailboxes || []).filter((m) => m.hasSavedPassword);
+  if (!readable.length) {
+    state.hub.realInboxes = {};
+    state.hub.realInboxMessages = [];
+    return;
+  }
+  state.hub.realInboxLoading = true;
+  const entries = await Promise.all(readable.map(async (m) => {
+    try {
+      const data = await api(`/api/mailboxes/${encodeURIComponent(m.email)}/messages?limit=40`);
+      return [m.email, data.messages || []];
+    } catch {
+      return [m.email, state.hub.realInboxes?.[m.email] || []];
+    }
+  }));
+  state.hub.realInboxes = Object.fromEntries(entries);
+  const focus = state.hub.inboxAddressFilter || state.hub.inboxSource;
+  state.hub.realInboxMessages = (focus && state.hub.realInboxes[focus]) ? state.hub.realInboxes[focus] : [];
+  state.hub.realInboxLoading = false;
+}
+
+async function refreshUnifiedInbox() {
+  try {
+    await Promise.all([
+      (async () => {
+        const activeDom = state.overview?.settings?.domain || '';
+        const qs = activeDom ? `?domain=${encodeURIComponent(activeDom)}` : '';
+        const data = await api(`/api/mailboxes/messages${qs}`);
+        state.hub.messages = data.messages || [];
+        state.hub.imap = data.imap || state.hub.imap;
+      })(),
+      fetchAllRealInboxes(),
+    ]);
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
     renderDashboard();
   }
 }
@@ -7643,6 +7949,7 @@ async function loadRealMailboxInbox(email) {
   try {
     const data = await api(`/api/mailboxes/${encodeURIComponent(email)}/messages?limit=40`);
     state.hub.realInboxMessages = data.messages || [];
+    state.hub.realInboxes = { ...(state.hub.realInboxes || {}), [email]: data.messages || [] };
   } catch (err) {
     toast(err.message, 'error');
   } finally {
@@ -7749,5 +8056,108 @@ async function boot() {
     `;
   }
 }
+
+/* Floating tooltips for [data-tip] — avoids clipped CSS ::after and native title popups */
+(function initUiTips() {
+  let tipEl = null;
+  let activeEl = null;
+  let hideTimer = 0;
+
+  function ensureTip() {
+    if (tipEl) return tipEl;
+    tipEl = document.createElement('div');
+    tipEl.className = 'ui-tip';
+    tipEl.setAttribute('role', 'tooltip');
+    tipEl.hidden = true;
+    document.body.appendChild(tipEl);
+    return tipEl;
+  }
+
+  function hideTip() {
+    if (!tipEl) return;
+    tipEl.classList.remove('is-visible');
+    tipEl.hidden = true;
+    tipEl.textContent = '';
+    activeEl = null;
+  }
+
+  function placeTip(anchor) {
+    const el = ensureTip();
+    const text = (anchor.getAttribute('data-tip') || '').trim();
+    if (!text) {
+      hideTip();
+      return;
+    }
+
+    el.textContent = text;
+    el.hidden = false;
+    el.classList.remove('is-visible');
+    el.style.left = '0px';
+    el.style.top = '0px';
+    el.dataset.place = 'top';
+
+    const gap = 10;
+    const pad = 10;
+    const rect = anchor.getBoundingClientRect();
+    const tipRect = el.getBoundingClientRect();
+    let place = 'top';
+    let top = rect.top - tipRect.height - gap;
+    if (top < pad) {
+      place = 'bottom';
+      top = rect.bottom + gap;
+    }
+    let left = rect.left + rect.width / 2 - tipRect.width / 2;
+    left = Math.max(pad, Math.min(left, window.innerWidth - tipRect.width - pad));
+    const arrowX = Math.max(14, Math.min(rect.left + rect.width / 2 - left, tipRect.width - 14));
+
+    el.dataset.place = place;
+    el.style.setProperty('--tip-arrow-x', `${arrowX}px`);
+    el.style.left = `${Math.round(left)}px`;
+    el.style.top = `${Math.round(top)}px`;
+    requestAnimationFrame(() => el.classList.add('is-visible'));
+    activeEl = anchor;
+  }
+
+  function findTipTarget(node) {
+    if (!(node instanceof Element)) return null;
+    return node.closest('[data-tip]');
+  }
+
+  document.addEventListener('pointerover', (e) => {
+    const target = findTipTarget(e.target);
+    if (!target || target === activeEl) return;
+    clearTimeout(hideTimer);
+    placeTip(target);
+  });
+
+  document.addEventListener('pointerout', (e) => {
+    const target = findTipTarget(e.target);
+    if (!target || target !== activeEl) return;
+    const next = e.relatedTarget instanceof Element ? findTipTarget(e.relatedTarget) : null;
+    if (next === target) return;
+    hideTimer = window.setTimeout(hideTip, 40);
+  });
+
+  document.addEventListener('focusin', (e) => {
+    const target = findTipTarget(e.target);
+    if (!target) return;
+    clearTimeout(hideTimer);
+    placeTip(target);
+  });
+
+  document.addEventListener('focusout', (e) => {
+    const target = findTipTarget(e.target);
+    if (!target || target !== activeEl) return;
+    hideTimer = window.setTimeout(hideTip, 40);
+  });
+
+  window.addEventListener('scroll', () => {
+    if (activeEl) hideTip();
+  }, true);
+
+  window.addEventListener('resize', () => {
+    if (activeEl) hideTip();
+  });
+})();
 
 boot();
