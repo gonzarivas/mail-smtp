@@ -361,12 +361,51 @@ function getApiOperations() {
       response: { ok: true, messageId: `<abc123@${dom}>` },
       fields: [
         { name: 'to', type: 'string | string[]', req: 'Requerido', reqKind: 'info', desc: 'Dirección o lista de destinatarios válidos.' },
+        { name: 'cc', type: 'string | string[]', req: 'Opcional', reqKind: 'neutral', desc: 'Copia visible (uno o varios correos).' },
+        { name: 'bcc', type: 'string | string[]', req: 'Opcional', reqKind: 'neutral', desc: 'Copia oculta (uno o varios correos).' },
         { name: 'subject', type: 'string', req: 'Requerido', reqKind: 'info', desc: 'Asunto del correo (máximo 200 caracteres).' },
         { name: 'html', type: 'string', req: 'html o text', reqKind: 'neutral', desc: 'Contenido en formato HTML del mensaje.' },
         { name: 'text', type: 'string', req: 'html o text', reqKind: 'neutral', desc: 'Versión en texto plano (recomendada junto con HTML).' },
+        { name: 'attachments', type: 'object[]', req: 'Opcional', reqKind: 'neutral', desc: 'Hasta 10 adjuntos (máx. 15 MB total): { filename, content (base64 o data URI), contentType?, encoding?, cid? }.' },
         { name: 'from', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: `Correo remitente de cualquiera de tus dominios configurados (default: ${from}).` },
         { name: 'fromName', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Nombre visible del remitente.' },
         { name: 'replyTo', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Correo alternativo al que llegarán las respuestas.' },
+      ],
+    },
+    {
+      id: 'send-attachments',
+      group: 'Envío',
+      label: 'Con CC, BCC y adjunto',
+      method: 'POST',
+      path: '/api/mail/send',
+      description: 'Envía un correo con copia (CC), copia oculta (BCC) y uno o varios archivos adjuntos en base64 (PDF, imágenes, CSV, etc.).',
+      payload: {
+        from,
+        fromName: state.overview?.settings?.fromName || 'Mi Empresa',
+        to: 'cliente@ejemplo.com',
+        cc: ['ventas@ejemplo.com'],
+        bcc: ['archivo@ejemplo.com'],
+        subject: 'Factura #1042 adjunta',
+        html: '<p>Hola, adjuntamos tu comprobante en formato PDF.</p>',
+        attachments: [
+          {
+            filename: 'comprobante.txt',
+            content: 'SG9sYSBkZXNkZSBDb3JyZW8gQVBJ',
+            encoding: 'base64',
+            contentType: 'text/plain',
+          },
+        ],
+      },
+      response: { ok: true, messageId: `<abc456@${dom}>` },
+      fields: [
+        { name: 'to', type: 'string | string[]', req: 'Requerido', reqKind: 'info', desc: 'Destinatario(s) principal(es).' },
+        { name: 'cc', type: 'string | string[]', req: 'Opcional', reqKind: 'neutral', desc: 'Copia visible (string o array de correos).' },
+        { name: 'bcc', type: 'string | string[]', req: 'Opcional', reqKind: 'neutral', desc: 'Copia oculta (string o array de correos).' },
+        { name: 'attachments[].filename', type: 'string', req: 'Requerido', reqKind: 'info', desc: 'Nombre del archivo que verá el destinatario (ej. factura.pdf).' },
+        { name: 'attachments[].content', type: 'string', req: 'Requerido', reqKind: 'info', desc: 'Contenido en base64 (o data URI "data:application/pdf;base64,...") o texto utf8.' },
+        { name: 'attachments[].encoding', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: '"base64" (default) o "utf8".' },
+        { name: 'attachments[].contentType', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'MIME type (ej. application/pdf, image/png). Se detecta automático si usas data URI.' },
+        { name: 'attachments[].cid', type: 'string', req: 'Opcional', reqKind: 'neutral', desc: 'Content-ID para incrustar imágenes inline en HTML (<img src="cid:logo">).' },
       ],
     },
     {
@@ -2875,6 +2914,21 @@ function renderPortalSection(o, s) {
                 <input id="test-to" name="to" type="email" required placeholder="tu@email.com" />
                 <span class="field-hint">Usa una cuenta real donde puedas revisar bandeja de entrada y spam.</span>
               </div>
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="test-cc">CC <span class="field-tag">Opcional</span></label>
+                  <input id="test-cc" name="cc" type="text" placeholder="copia@ejemplo.com, otro@ejemplo.com" />
+                </div>
+                <div class="field">
+                  <label for="test-bcc">BCC (copia oculta) <span class="field-tag">Opcional</span></label>
+                  <input id="test-bcc" name="bcc" type="text" placeholder="oculto@ejemplo.com" />
+                </div>
+              </div>
+              <div class="field">
+                <label for="test-attachments">Archivo(s) adjunto(s) <span class="field-tag">Opcional · máx. 10 MB</span></label>
+                <input id="test-attachments" name="attachments" type="file" multiple />
+                <span class="field-hint">Puedes adjuntar hasta 5 archivos (PDF, imágenes, documentos, etc.) para probar el envío completo.</span>
+              </div>
               <button id="test-submit" class="btn btn-primary mt-1" type="submit">${ICONS.send} Enviar correo de prueba</button>
             </form>
 
@@ -5369,16 +5423,60 @@ function bindDashboard() {
     const fd = new FormData(testForm);
     const to = String(fd.get('to') || '').trim();
     const from = String(fd.get('from') || '').trim();
+    const parseEmails = (raw) =>
+      String(raw || '')
+        .split(/[,;\s]+/)
+        .map((x) => x.trim())
+        .filter(Boolean);
+    const ccList = parseEmails(fd.get('cc'));
+    const bccList = parseEmails(fd.get('bcc'));
+    const fileInput = document.getElementById('test-attachments');
+    const files = Array.from(fileInput?.files || []);
+
+    if (files.length > 5) {
+      toast('Puedes adjuntar máximo 5 archivos en el correo de prueba', 'error');
+      return;
+    }
+
     const btn = document.getElementById('test-submit');
-    setBtnLoading(btn, true, 'Enviando…');
+    setBtnLoading(btn, true, files.length ? 'Adjuntando y enviando…' : 'Enviando…');
     try {
+      const attachments = await Promise.all(
+        files.map(
+          (file) =>
+            new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => {
+                resolve({
+                  filename: file.name,
+                  content: String(reader.result || ''),
+                  encoding: 'base64',
+                  contentType: file.type || undefined,
+                });
+              };
+              reader.onerror = () => reject(new Error(`No se pudo leer el archivo ${file.name}`));
+              reader.readAsDataURL(file);
+            })
+        )
+      );
+
       const res = await api('/api/mail/test', {
         method: 'POST',
-        body: JSON.stringify({ to, ...(from ? { from } : {}) }),
+        body: JSON.stringify({
+          to,
+          ...(from ? { from } : {}),
+          ...(ccList.length ? { cc: ccList } : {}),
+          ...(bccList.length ? { bcc: bccList } : {}),
+          ...(attachments.length ? { attachments } : {}),
+        }),
       });
+      const extras = [];
+      if (ccList.length) extras.push(`CC: ${ccList.join(', ')}`);
+      if (bccList.length) extras.push(`BCC: ${bccList.length}`);
+      if (attachments.length) extras.push(`${attachments.length} adjunto(s)`);
       state.testResult = {
         ok: true,
-        message: `Correo de prueba enviado a ${to}.`,
+        message: `Correo de prueba enviado a ${to}${extras.length ? ` (${extras.join(' · ')})` : ''}.`,
         messageId: res.messageId || null,
       };
       toast('Correo de prueba enviado');

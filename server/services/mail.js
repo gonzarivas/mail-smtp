@@ -110,6 +110,8 @@ async function verifySmtp(config) {
 
   async function sendMail({
     to,
+    cc,
+    bcc,
     subject,
     html,
     text,
@@ -185,6 +187,8 @@ async function verifySmtp(config) {
       const info = await transport.sendMail({
         from,
         to,
+        cc: cc || undefined,
+        bcc: bcc || undefined,
         subject,
         html: html || undefined,
         text: text || (html ? undefined : ''),

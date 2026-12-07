@@ -4249,6 +4249,32 @@ table.data-table tbody tr:last-child td {
 }
 
 /* Spacing utilities */
+.field input[type="file"] {
+  width: 100%;
+  border: 1px dashed var(--line-strong);
+  background: var(--bg-subtle);
+  color: var(--ink-soft);
+  border-radius: var(--radius-sm);
+  padding: 0.52rem 0.75rem;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.field input[type="file"]::file-selector-button {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 6px;
+  padding: 0.32rem 0.7rem;
+  margin-right: 0.75rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.field input[type="file"]::file-selector-button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .mt-1 { margin-top: 0.5rem; }
 .mt-2 { margin-top: 1rem; }
 .mt-3 { margin-top: 1.25rem; }
