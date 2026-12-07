@@ -67,7 +67,8 @@ services:
         mkdir -p /tmp/docker-mailserver
         if grep -q "^$${EMAIL}|" /tmp/docker-mailserver/postfix-accounts.cf 2>/dev/null; then
           echo "Syncing existing mailbox password: $${EMAIL}"
-          setup email update "$${EMAIL}" "$${MAIL_PASS}" || true
+          # Sin || true: si falla el update, el init debe fallar para no dejar clave vieja
+          setup email update "$${EMAIL}" "$${MAIL_PASS}"
         else
           echo "Creating mailbox: $${EMAIL}"
           setup email add "$${EMAIL}" "$${MAIL_PASS}"

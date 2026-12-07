@@ -261,13 +261,50 @@ router.post('/verify-smtp', async (req, res) => {
     });
   }
 
-  const result = await verifySmtp({
+  const host = String(parsed.data.smtpHost || '').trim().toLowerCase();
+  const isInternal = host === 'mail' || host === 'smtp' || host === 'localhost';
+
+  // Sincroniza el hash del buzón con MAIL_PASS antes de probar (evita 535 por clave vieja).
+  if (isInternal) {
+    try {
+      const { ensureEnvMailboxInDms } = require('../services/mailboxes');
+      const synced = ensureEnvMailboxInDms({
+        user: parsed.data.smtpUser,
+        pass: smtpPass,
+      });
+      if (!synced) {
+        console.warn('[setup] No se pudo escribir el buzón en mail-config (¿volumen montado?)');
+      }
+      // DMS recarga postfix-accounts.cf con un pequeño delay
+      await new Promise((r) => setTimeout(r, 1500));
+    } catch (err) {
+      console.warn('[setup] sync mailbox before verify:', err.message);
+    }
+  }
+
+  let result = await verifySmtp({
     smtp_host: parsed.data.smtpHost,
     smtp_port: parsed.data.smtpPort,
     smtp_secure: parsed.data.smtpSecure ? 1 : 0,
     smtp_user: parsed.data.smtpUser,
     smtp_pass: smtpPass,
   });
+
+  // Un reintento si DMS aún no recargó la cuenta
+  if (!result.ok && isInternal && /535|auth/i.test(result.message || '')) {
+    await new Promise((r) => setTimeout(r, 2500));
+    result = await verifySmtp({
+      smtp_host: parsed.data.smtpHost,
+      smtp_port: parsed.data.smtpPort,
+      smtp_secure: parsed.data.smtpSecure ? 1 : 0,
+      smtp_user: parsed.data.smtpUser,
+      smtp_pass: smtpPass,
+    });
+  }
+
+  if (!result.ok && /535|auth/i.test(result.message || '')) {
+    result.message = `${result.message} — Esto NO es un problema de DNS del dominio. El contenedor mail respondió pero rechazó usuario/contraseña. Revisa que MAIL_PASS en Coolify sea el mismo para api y mail-init, y redespliega (o pulsa Probar otra vez para resincronizar el buzón).`;
+  }
 
   res.status(result.ok ? 200 : 400).json(result);
 });

@@ -946,19 +946,25 @@ async function checkInboundMxStatus(domain) {
 }
 
 /**
- * Garantiza que el buzón base del despliegue (SMTP_USER / SMTP_PASS de Coolify)
- * exista en docker-mailserver. Si falta, lo recrea con la clave del entorno.
+ * Garantiza que el buzón base del despliegue exista en docker-mailserver
+ * y que su hash coincida con la clave actual (MAIL_PASS / SMTP_PASS).
+ * Antes solo lo creaba si faltaba: si ya existía con otra clave, verify
+ * devolvía 535 aunque el DNS del dominio estuviera perfecto.
  */
-function ensureEnvMailboxInDms() {
+function ensureEnvMailboxInDms(overrides = {}) {
   try {
-    const user = String(process.env.SMTP_USER || '').trim().toLowerCase();
-    const pass = String(process.env.SMTP_PASS || process.env.MAIL_PASS || '');
+    const user = String(overrides.user || process.env.SMTP_USER || '')
+      .trim()
+      .toLowerCase();
+    const pass = String(
+      overrides.pass || process.env.SMTP_PASS || process.env.MAIL_PASS || ''
+    );
     if (!user || !user.includes('@') || !pass) return false;
     if (!canUseDmsFiles()) return false;
-    if (readDmsAccounts().some((a) => a.email === user)) return false;
     writeDmsAccount(user, generateDmsPasswordHash(pass));
     return true;
-  } catch {
+  } catch (err) {
+    console.warn('[mailboxes] No se pudo sincronizar buzón env en DMS:', err.message);
     return false;
   }
 }
